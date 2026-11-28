@@ -29,8 +29,7 @@ class TeamToolbarWindowScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String peerId = (params['id'] ?? '').toString();
-    final int? sessionWindowId =
-        (params['session_window_id'] as num?)?.toInt();
+    final int? sessionWindowId = (params['session_window_id'] as num?)?.toInt();
     final int? selfWindowId = (params['windowId'] as num?)?.toInt();
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -65,6 +64,33 @@ class _TeamToolbarBar extends StatefulWidget {
 
 class _TeamToolbarBarState extends State<_TeamToolbarBar> {
   late double _value;
+  bool _opacityVisible = true;
+  bool _resizing = false;
+  double _expandedWidth = 760;
+
+  Future<void> _toggleOpacityBar() async {
+    final id = widget.selfWindowId;
+    if (id == null || _resizing) return;
+    _resizing = true;
+    final show = !_opacityVisible;
+    try {
+      final controller = WindowController.fromWindowId(id);
+      final frame = await controller.getFrame();
+      if (!show) {
+        _expandedWidth = frame.width;
+        if (mounted) setState(() => _opacityVisible = false);
+      }
+      final width = show ? _expandedWidth : 128.0;
+      await controller.setFrame(
+          Rect.fromLTWH(frame.right - width, frame.top, width, frame.height));
+      if (show && mounted) setState(() => _opacityVisible = true);
+    } catch (e) {
+      debugPrint('team toolbar resize: $e');
+      if (mounted) setState(() => _opacityVisible = !show);
+    } finally {
+      _resizing = false;
+    }
+  }
 
   @override
   void initState() {
@@ -153,35 +179,50 @@ class _TeamToolbarBarState extends State<_TeamToolbarBar> {
               cursor: SystemMouseCursors.move,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 2),
-                child: Icon(Icons.drag_indicator, size: 18, color: Colors.white38),
+                child:
+                    Icon(Icons.drag_indicator, size: 18, color: Colors.white38),
               ),
             ),
           ),
           _cmdButton(Icons.crop_square, 'Default window size', 'defaultsize'),
-          const SizedBox(width: 6),
-          const VerticalDivider(width: 1, color: Colors.white24, indent: 8, endIndent: 8),
-          const SizedBox(width: 6),
-          const Icon(Icons.opacity, size: 16, color: Colors.white70),
-          Expanded(
-            child: Slider(
-              value: _value.clamp(kTeamRemoteWindowOpacityMin.toDouble(),
-                  kTeamRemoteWindowOpacityMax.toDouble()),
-              min: kTeamRemoteWindowOpacityMin.toDouble(),
-              max: kTeamRemoteWindowOpacityMax.toDouble(),
-              divisions:
-                  (kTeamRemoteWindowOpacityMax - kTeamRemoteWindowOpacityMin),
-              activeColor: cs.primary,
-              label: '${_value.round()}%',
-              onChanged: (v) => _apply(v),
-              onChangeEnd: (v) => _apply(v, save: true),
+          IconButton(
+            icon: Icon(
+              _opacityVisible ? Icons.chevron_right : Icons.chevron_left,
+              size: 18,
+              color: Colors.white70,
             ),
+            tooltip: _opacityVisible ? 'Hide opacity bar' : 'Show opacity bar',
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            onPressed: _toggleOpacityBar,
           ),
-          SizedBox(
-            width: 40,
-            child: Text('${_value.round()}%',
-                textAlign: TextAlign.right,
-                style: const TextStyle(color: Colors.white, fontSize: 12)),
-          ),
+          if (_opacityVisible) ...[
+            const SizedBox(width: 6),
+            const VerticalDivider(
+                width: 1, color: Colors.white24, indent: 8, endIndent: 8),
+            const SizedBox(width: 6),
+            const Icon(Icons.opacity, size: 16, color: Colors.white70),
+            Expanded(
+              child: Slider(
+                value: _value.clamp(kTeamRemoteWindowOpacityMin.toDouble(),
+                    kTeamRemoteWindowOpacityMax.toDouble()),
+                min: kTeamRemoteWindowOpacityMin.toDouble(),
+                max: kTeamRemoteWindowOpacityMax.toDouble(),
+                divisions:
+                    (kTeamRemoteWindowOpacityMax - kTeamRemoteWindowOpacityMin),
+                activeColor: cs.primary,
+                label: '${_value.round()}%',
+                onChanged: (v) => _apply(v),
+                onChangeEnd: (v) => _apply(v, save: true),
+              ),
+            ),
+            SizedBox(
+              width: 40,
+              child: Text('${_value.round()}%',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(color: Colors.white, fontSize: 12)),
+            ),
+          ],
         ],
       ),
     );
