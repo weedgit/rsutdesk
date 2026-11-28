@@ -162,6 +162,14 @@ pub fn get_cursor_pos() -> Option<(i32, i32)> {
     }
 }
 
+pub fn local_cursor_buttons() -> u32 {
+    use winapi::um::winuser::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    unsafe {
+        u32::from(GetAsyncKeyState(VK_LBUTTON) < 0)
+            | (u32::from(GetAsyncKeyState(VK_RBUTTON) < 0) << 1)
+    }
+}
+
 pub fn set_cursor_pos(x: i32, y: i32) -> bool {
     unsafe {
         if SetCursorPos(x, y) == FALSE {

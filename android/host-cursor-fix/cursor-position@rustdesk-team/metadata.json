@@ -1,0 +1,7 @@
+{
+  "uuid": "cursor-position@rustdesk-team",
+  "name": "RustDesk Team Cursor Position",
+  "description": "Supplies Wayland pointer coordinates to the local RustDesk host for remote viewport following.",
+  "shell-version": ["50"],
+  "version": 1
+}

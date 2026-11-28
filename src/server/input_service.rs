@@ -50,12 +50,14 @@ impl super::service::Reset for StateCursor {
 
 struct StatePos {
     cursor_pos: (i32, i32),
+    local_buttons: u32,
 }
 
 impl Default for StatePos {
     fn default() -> Self {
         Self {
             cursor_pos: (INVALID_CURSOR_POS, INVALID_CURSOR_POS),
+            local_buttons: 0,
         }
     }
 }
@@ -63,6 +65,7 @@ impl Default for StatePos {
 impl super::service::Reset for StatePos {
     fn reset(&mut self) {
         self.cursor_pos = (INVALID_CURSOR_POS, INVALID_CURSOR_POS);
+        self.local_buttons = 0;
     }
 }
 
@@ -335,7 +338,7 @@ pub fn new_cursor() -> ServiceTmpl<MouseCursorSub> {
 
 pub fn new_pos() -> GenericService {
     let svc = EmptyExtraFieldService::new(NAME_POS.to_owned(), false);
-    GenericService::repeat::<StatePos, _, _>(&svc.clone(), 33, run_pos);
+    GenericService::repeat::<StatePos, _, _>(&svc.clone(), CURSOR_POSITION_INTERVAL_MS, run_pos);
     svc.sp
 }
 
@@ -345,11 +348,16 @@ pub fn new_window_focus() -> GenericService {
     svc.sp
 }
 
+#[cfg(windows)]
+const CURSOR_POSITION_INTERVAL_MS: u64 = 16;
+#[cfg(not(windows))]
+const CURSOR_POSITION_INTERVAL_MS: u64 = 33;
+
 #[inline]
 fn update_last_cursor_pos(x: i32, y: i32) {
     let mut lock = LATEST_SYS_CURSOR_POS.lock().unwrap();
     if lock.1 .0 != x || lock.1 .1 != y {
-        (lock.0, lock.1) = (Some(Instant::now()), (x, y))
+        (lock.0, lock.1) = (Some(Instant::now()), (x, y));
     }
 }
 
@@ -359,11 +367,16 @@ fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
         return Ok(());
     }
 
-    if state.is_moved(x, y) {
+    #[cfg(windows)]
+    let local_buttons = crate::platform::local_cursor_buttons();
+    #[cfg(not(windows))]
+    let local_buttons = 0;
+    if state.is_moved(x, y) || state.local_buttons != local_buttons {
         let mut msg_out = Message::new();
         msg_out.set_cursor_position(CursorPosition {
             x,
             y,
+            local_buttons,
             ..Default::default()
         });
         let exclude = {
@@ -378,12 +391,14 @@ fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
         sp.send_without(msg_out, exclude);
     }
     state.cursor_pos = (x, y);
+    state.local_buttons = local_buttons;
 
     sp.snapshot(|sps| {
         let mut msg_out = Message::new();
         msg_out.set_cursor_position(CursorPosition {
             x: state.cursor_pos.0,
             y: state.cursor_pos.1,
+            local_buttons: state.local_buttons,
             ..Default::default()
         });
         sps.send(msg_out);
@@ -663,7 +678,7 @@ pub fn try_start_record_cursor_pos() -> Option<thread::JoinHandle<()>> {
 
     RECORD_CURSOR_POS_RUNNING.store(true, Ordering::SeqCst);
     let handle = thread::spawn(|| {
-        let interval = time::Duration::from_millis(33);
+        let interval = time::Duration::from_millis(CURSOR_POSITION_INTERVAL_MS);
         loop {
             if !RECORD_CURSOR_POS_RUNNING.load(Ordering::SeqCst) {
                 break;
