@@ -856,6 +856,19 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     final menus = toolbarControls(context, id, gFFI);
 
     final List<PopupMenuEntry<int>> more = [
+      if (isAndroid)
+        PopupMenuItem<int>(
+          value: -1,
+          child: Row(
+            children: [
+              const Icon(Icons.screen_rotation),
+              const SizedBox(width: 12),
+              Text(MediaQuery.of(context).orientation == Orientation.landscape
+                  ? 'Rotate to portrait'
+                  : 'Rotate to landscape'),
+            ],
+          ),
+        ),
       ...mobileActionMenus
           .asMap()
           .entries
@@ -879,7 +892,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         elevation: 8,
       );
       if (index != null) {
-        if (index < mobileActionMenus.length) {
+        if (index == -1 && isAndroid) {
+          final toPortrait =
+              MediaQuery.of(context).orientation == Orientation.landscape;
+          await SystemChrome.setPreferredOrientations([
+            toPortrait
+                ? DeviceOrientation.portraitUp
+                : DeviceOrientation.landscapeLeft,
+          ]);
+        } else if (index < mobileActionMenus.length) {
           mobileActionMenus[index].onPressed?.call();
         } else if (index < mobileActionMenus.length + more.length) {
           menus[index - mobileActionMenus.length].onPressed?.call();
