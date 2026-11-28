@@ -369,7 +369,9 @@ fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
 
     #[cfg(windows)]
     let local_buttons = crate::platform::local_cursor_buttons();
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let local_buttons = crate::platform::linux::local_cursor_buttons();
+    #[cfg(not(any(windows, target_os = "linux")))]
     let local_buttons = 0;
     if state.is_moved(x, y) || state.local_buttons != local_buttons {
         let mut msg_out = Message::new();

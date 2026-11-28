@@ -1,9 +1,11 @@
-//! Team edition: system-wide hotkeys.
+﻿//! Team edition: system-wide hotkeys.
 //!
-//! - **Pause/Break**: Force close all session windows and hide the main window.
+//! - **Pause/Break**: Close all session windows and the main window.
 //! - **Shift+ScrollLock**: Toggle minimize / restore all windows.
 //! - **Shift+Home**: Decrease remote window opacity by 10%.
 //! - **Shift+End**: Increase remote window opacity by 10%.
+//! - **Ctrl+Alt+Home**: Bring remote sessions forward.
+//! - **Ctrl+Shift+Home**: Bring the main window forward.
 //!
 //! Registered with Windows `RegisterHotKey`, so they fire whichever app is
 //! active. They cannot fire on the Windows lock screen: that is a separate
@@ -17,7 +19,7 @@
 use hbb_common::log;
 use std::sync::Once;
 use winapi::um::winuser::{
-    GetMessageW, RegisterHotKey, MOD_NOREPEAT, MOD_SHIFT, MSG, VK_END, VK_HOME, VK_PAUSE,
+    GetMessageW, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MSG, VK_END, VK_HOME, VK_PAUSE,
     VK_SCROLL, WM_HOTKEY,
 };
 
@@ -25,6 +27,8 @@ const HOTKEY_FORCE_CLOSE: i32 = 0x5443;
 const HOTKEY_TOGGLE_MINIMIZE: i32 = 0x5444;
 const HOTKEY_OPACITY_DOWN: i32 = 0x5445;
 const HOTKEY_OPACITY_UP: i32 = 0x5446;
+const HOTKEY_BRING_REMOTE: i32 = 0x5447;
+const HOTKEY_BRING_MAIN: i32 = 0x5448;
 
 pub fn start() {
     static START: Once = Once::new();
@@ -38,6 +42,8 @@ pub fn start() {
                 (HOTKEY_TOGGLE_MINIMIZE, shift, VK_SCROLL as u32, "Shift+ScrollLock"),
                 (HOTKEY_OPACITY_DOWN, shift, VK_HOME as u32, "Shift+Home"),
                 (HOTKEY_OPACITY_UP, shift, VK_END as u32, "Shift+End"),
+                (HOTKEY_BRING_REMOTE, norepeat | MOD_CONTROL as u32 | MOD_ALT as u32, VK_HOME as u32, "Ctrl+Alt+Home"),
+                (HOTKEY_BRING_MAIN, shift | MOD_CONTROL as u32, VK_HOME as u32, "Ctrl+Shift+Home"),
             ];
             for &(id, mods, vk, label) in hotkeys {
                 if RegisterHotKey(std::ptr::null_mut(), id, mods, vk) == 0 {
@@ -55,6 +61,8 @@ pub fn start() {
                         HOTKEY_TOGGLE_MINIMIZE => trigger_toggle_minimize(),
                         HOTKEY_OPACITY_DOWN => trigger_opacity_down(),
                         HOTKEY_OPACITY_UP => trigger_opacity_up(),
+                        HOTKEY_BRING_REMOTE => trigger_bring_remote_front(),
+                        HOTKEY_BRING_MAIN => trigger_bring_main_front(),
                         _ => {}
                     }
                 }
@@ -88,5 +96,19 @@ pub fn trigger_opacity_up() {
     let _ = crate::flutter::push_global_event(
         crate::flutter::APP_TYPE_MAIN,
         r#"{"name":"opacity_up"}"#.to_owned(),
+    );
+}
+
+pub fn trigger_bring_remote_front() {
+    let _ = crate::flutter::push_global_event(
+        crate::flutter::APP_TYPE_MAIN,
+        r#"{"name":"bring_remote_front"}"#.to_owned(),
+    );
+}
+
+pub fn trigger_bring_main_front() {
+    let _ = crate::flutter::push_global_event(
+        crate::flutter::APP_TYPE_MAIN,
+        r#"{"name":"bring_main_front"}"#.to_owned(),
     );
 }

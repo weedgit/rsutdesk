@@ -143,7 +143,7 @@ static void rustdesk_hide_window_from_taskbar(GtkWindow* window) {
     return;
   }
   gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window), TRUE);
-  gtk_window_set_type_hint(window, GDK_WINDOW_TYPE_UTILITY);
+  gtk_window_set_type_hint(window, GDK_WINDOW_TYPE_HINT_UTILITY);
 
   GtkWidget* widget = GTK_WIDGET(window);
   if (!gtk_widget_get_realized(widget)) {

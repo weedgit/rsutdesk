@@ -4052,11 +4052,15 @@ bool get isCustomClient {
 get defaultOptionLang => isCustomClient ? 'default' : '';
 get defaultOptionTheme => isCustomClient ? 'system' : '';
 get defaultOptionYes => isCustomClient ? 'Y' : '';
-/// Team edition "Force close all": close every session window and hide the
-/// main window to the tray, with no confirmation. Main window only.
-Future<void> forceCloseAllWindows() async {
+/// Close every session window, then hide or close the main window.
+Future<void> forceCloseAllWindows({bool closeMainWindow = false}) async {
   await rustDeskWinManager.closeAllSubWindows();
-  await windowManager.hide();
+  if (closeMainWindow) {
+    await windowManager.setPreventClose(false);
+    await windowManager.close();
+  } else {
+    await windowManager.hide();
+  }
 }
 
 /// Team edition "Toggle minimize": minimize all windows if any is visible,

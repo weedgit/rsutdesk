@@ -429,6 +429,12 @@ fn sleep_millis(millis: u64) {
 }
 
 pub fn get_cursor_pos() -> Option<(i32, i32)> {
+    if !scrap::is_x11() {
+        // Xwayland only knows the pointer over its own surfaces. GNOME's
+        // optional extension reads the compositor pointer without injecting input.
+        // Do not send stale X11 coordinates when the extension is unavailable.
+        return gnome_cursor_pos();
+    }
     let mut res = None;
     XDO.with(|xdo| {
         if let Ok(xdo) = xdo.try_borrow() {
@@ -449,6 +455,85 @@ pub fn get_cursor_pos() -> Option<(i32, i32)> {
         }
     });
     res
+}
+
+static GNOME_CURSOR_BUTTONS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+pub fn local_cursor_buttons() -> u32 {
+    if let Some(buttons) = vmware_mouse_buttons() {
+        return buttons;
+    }
+    GNOME_CURSOR_BUTTONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Query only the VMware USB mouse's current key bitmap; never grab the device
+/// or read its event stream. This needs a device-specific read ACL.
+fn vmware_mouse_buttons() -> Option<u32> {
+    use hbb_common::libc;
+    use std::os::fd::AsRawFd;
+    let paths = [
+        "/dev/input/by-id/usb-VMware_VMware_Virtual_USB_Mouse-event-mouse",
+        "/dev/input/by-path/platform-i8042-serio-1-event-mouse",
+    ];
+    // EVIOCGKEY returns a bitmap indexed by Linux input key code.
+    const BYTES: usize = 96;
+    const EVIOCGKEY: libc::c_ulong = (2 << 30) | ((BYTES as libc::c_ulong) << 16)
+        | ((b'E' as libc::c_ulong) << 8) | 0x18;
+    let mut buttons = 0;
+    let mut found = false;
+    for path in paths {
+        let Ok(file) = std::fs::File::open(path) else { continue };
+        let mut keys = [0u8; BYTES];
+        if unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGKEY, keys.as_mut_ptr()) } < 0 {
+            continue;
+        }
+        found = true;
+        let pressed = |code: usize| keys[code / 8] & (1 << (code % 8)) != 0;
+        buttons |= u32::from(pressed(0x110)) | (u32::from(pressed(0x111)) << 1);
+    }
+    found.then_some(buttons)
+}
+
+fn gnome_cursor_pos() -> Option<(i32, i32)> {
+    use dbus::blocking::Connection;
+    use std::cell::RefCell;
+    use std::time::{Duration, Instant};
+    thread_local! {
+        static BUS: RefCell<(Option<Connection>, Option<Instant>)> =
+            RefCell::new((None, None));
+    }
+    BUS.with(|bus| {
+        let mut state = bus.borrow_mut();
+        if state.1.is_some_and(|retry| Instant::now() < retry) {
+            return None;
+        }
+        if state.0.is_none() {
+            state.0 = Connection::new_session().ok();
+        }
+        let result = state.0.as_ref().and_then(|conn| {
+            conn.with_proxy(
+                "org.gnome.Shell",
+                "/org/rustdesk/TeamCursor",
+                Duration::from_millis(100),
+            )
+            .method_call::<(i32, i32, u32), _, _, _>(
+                "org.rustdesk.TeamCursor", "GetState", (),
+            )
+            .ok()
+        });
+        if result.is_none() {
+            GNOME_CURSOR_BUTTONS.store(0, std::sync::atomic::Ordering::Relaxed);
+            state.0 = None;
+            state.1 = Some(Instant::now() + Duration::from_secs(5));
+        } else {
+            state.1 = None;
+        }
+        result.map(|(x, y, buttons)| {
+            GNOME_CURSOR_BUTTONS.store(buttons, std::sync::atomic::Ordering::Relaxed);
+            (x, y)
+        })
+    })
 }
 
 pub fn set_cursor_pos(x: i32, y: i32) -> bool {
