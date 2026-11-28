@@ -13,6 +13,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <windows.h>
+#include <dwmapi.h>
 
 #include <optional>
 #include <memory>
@@ -245,6 +246,12 @@ bool FlutterWindow::OnCreate() {
                 flutter_view_controller->view()->GetNativeWindow();
             HWND root = ::GetAncestor(native, GA_ROOT);
             if (root) {
+              // Windows 11: suppress the accent-colored border on the
+              // satellite toolbar only. Older versions ignore this attribute.
+              constexpr DWORD kBorderColorAttribute = 34;
+              constexpr COLORREF kNoBorderColor = 0xFFFFFFFE;
+              ::DwmSetWindowAttribute(root, kBorderColorAttribute,
+                                      &kNoBorderColor, sizeof(kNoBorderColor));
               ::SetWindowPos(root, HWND_TOPMOST, 0, 0, 0, 0,
                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }

@@ -425,7 +425,8 @@ class _GeneralState extends State<_General> {
         if (!isWeb && !kTeamLanOnly) record(context),
         if (!isWeb) WaylandCard(),
         other(),
-        if (!bind.isIncomingOnly()) keyboardShortcuts(),
+        if (!bind.isIncomingOnly() || (isWindows && kTeamLanOnly))
+          keyboardShortcuts(),
       ],
     ).marginOnly(bottom: _kListViewBottomMargin);
   }
@@ -433,8 +434,8 @@ class _GeneralState extends State<_General> {
   Widget keyboardShortcuts() {
     // The bindings JSON (LocalConfig key `keyboard-shortcuts`) holds three
     // flags + the bindings list: {enabled, pass_through, bindings}. When the
-    // master is off, the pass-through toggle and the Configure entry are
-    // hidden — both are meaningless without an active matcher.
+    // master is off, the pass-through toggle is hidden. Team global shortcuts
+    // can still be configured independently of the session shortcut matcher.
     return StatefulBuilder(builder: (context, setLocalState) {
       final enabled = ShortcutModel.isEnabled();
       return _Card(title: 'Keyboard shortcuts', children: [
@@ -462,8 +463,9 @@ class _GeneralState extends State<_General> {
             },
             trailing: const InfoTooltipIcon(tipKey: 'shortcut-passthrough-tip'),
           ),
-          _ShortcutsConfigureRow(),
         ],
+        if (enabled || (isWindows && kTeamLanOnly))
+          _ShortcutsConfigureRow(),
       ]);
     });
   }

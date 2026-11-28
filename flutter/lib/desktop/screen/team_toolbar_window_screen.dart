@@ -70,6 +70,13 @@ class _TeamToolbarBarState extends State<_TeamToolbarBar> {
   void initState() {
     super.initState();
     _value = getTeamRemoteWindowOpacity().toDouble();
+    DesktopMultiWindow.setMethodHandler((call, fromWindowId) async {
+      if (call.method == kWindowEventTeamOpacity && call.arguments is int) {
+        final percent = (call.arguments as int)
+            .clamp(kTeamRemoteWindowOpacityMin, kTeamRemoteWindowOpacityMax);
+        if (mounted) setState(() => _value = percent.toDouble());
+      }
+    });
     // Keep this toolbar window above everything, including a fullscreen session
     // window, so it stays reachable.
     const MethodChannel('org.rustdesk.rustdesk/team_window')
@@ -78,6 +85,12 @@ class _TeamToolbarBarState extends State<_TeamToolbarBar> {
       debugPrint('team toolbar setAlwaysOnTop: $e');
       return null;
     });
+  }
+
+  @override
+  void dispose() {
+    DesktopMultiWindow.setMethodHandler(null);
+    super.dispose();
   }
 
   // Apply [v]% opacity to the SESSION window (not this one), and persist it.
@@ -144,12 +157,7 @@ class _TeamToolbarBarState extends State<_TeamToolbarBar> {
               ),
             ),
           ),
-          _cmdButton(Icons.lock_outline, 'Lock remote', 'lock'),
-          _cmdButton(Icons.keyboard, 'Ctrl+Alt+Del', 'cad'),
-          _cmdButton(Icons.refresh, 'Refresh', 'refresh'),
           _cmdButton(Icons.crop_square, 'Default window size', 'defaultsize'),
-          _cmdButton(Icons.link_off, 'Disconnect', 'disconnect',
-              color: Colors.redAccent),
           const SizedBox(width: 6),
           const VerticalDivider(width: 1, color: Colors.white24, indent: 8, endIndent: 8),
           const SizedBox(width: 6),

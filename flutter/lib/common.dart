@@ -4065,31 +4065,40 @@ Future<void> forceCloseAllWindows({bool closeMainWindow = false}) async {
 
 /// Team edition "Toggle minimize": minimize all windows if any is visible,
 /// restore them if all are minimized/hidden. Shift+ScrollLock global hotkey.
+bool _teamMinimizeToggleRunning = false;
+
 Future<void> toggleMinimizeAllWindows() async {
-  if (stateGlobal.isMinimized) {
-    await windowManager.restore();
-    await windowManager.show();
-    await windowManager.focus();
+  if (_teamMinimizeToggleRunning) return;
+  _teamMinimizeToggleRunning = true;
+  try {
+    final restore = await windowManager.isMinimized();
     final subIds = await rustDeskWinManager.getAllSubWindowIds();
-    for (final id in subIds) {
-      try {
-        WindowController.fromWindowId(id)
-          ..show()
-          ..focus();
-      } catch (e) {
-        debugPrint('toggleMinimizeAllWindows restore sub $id: $e');
+    if (restore) {
+      await windowManager.restore();
+      await windowManager.show();
+      for (final id in subIds) {
+        try {
+          final controller = WindowController.fromWindowId(id);
+          if (await controller.isMinimized()) {
+            await controller.unmaximize();
+          }
+          await controller.show();
+        } catch (e) {
+          debugPrint('toggleMinimizeAllWindows restore sub $id: $e');
+        }
       }
-    }
-  } else {
-    final subIds = await rustDeskWinManager.getAllSubWindowIds();
-    for (final id in subIds) {
-      try {
-        await WindowController.fromWindowId(id).minimize();
-      } catch (e) {
-        debugPrint('toggleMinimizeAllWindows minimize sub $id: $e');
+    } else {
+      for (final id in subIds) {
+        try {
+          await WindowController.fromWindowId(id).minimize();
+        } catch (e) {
+          debugPrint('toggleMinimizeAllWindows minimize sub $id: $e');
+        }
       }
+      await windowManager.minimize();
     }
-    await windowManager.minimize();
+  } finally {
+    _teamMinimizeToggleRunning = false;
   }
 }
 
@@ -4129,7 +4138,7 @@ Future<void> adjustTeamOpacity(int delta) async {
   final next = (cur + delta).clamp(
       kTeamRemoteWindowOpacityMin, kTeamRemoteWindowOpacityMax);
   if (next == cur) return;
-  bind.mainSetLocalOption(
+  await bind.mainSetLocalOption(
       key: kOptionTeamRemoteWindowOpacity, value: next.toString());
   final subIds = await rustDeskWinManager.getAllSubWindowIds();
   for (final id in subIds) {
