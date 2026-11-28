@@ -1106,6 +1106,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
       if (call.method == kWindowMainWindowOnTop) {
         windowOnTop(null);
+      } else if (call.method == kWindowEventTeamToggleMain) {
+        if (await windowManager.isVisible() &&
+            !await windowManager.isMinimized()) {
+          await windowManager.hide();
+        } else {
+          if (await windowManager.isMinimized()) {
+            await windowManager.restore();
+          }
+          await windowManager.show();
+          await windowManager.focus();
+        }
       } else if (call.method == kWindowCloseAllSessions) {
         await forceCloseAllWindows();
       } else if (call.method == kWindowRefreshCurrentUser) {

@@ -66,49 +66,45 @@ void UnregisterFromTaskbar(HWND root) {
   }
 }
 
-// Hidden message-only window used only as the desktop anchor's owner,
-// keeping the anchor out of Alt+Tab.
-HWND StealthOwnerWindow() {
+// A hidden ordinary owner keeps the anchor out of taskbar/Alt+Tab. Unlike a
+// message-only owner, it does not make the visible anchor desktop-independent.
+HWND DesktopAnchorOwner() {
   static HWND owner = nullptr;
-  if (owner == nullptr) {
-    owner = ::CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, 0, 0, 0,
-        0, HWND_MESSAGE, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+  if (!owner || !::IsWindow(owner)) {
+    owner = ::CreateWindowExW(0, L"STATIC", L"", WS_POPUP, -32000, -32000,
+                              1, 1, nullptr, nullptr,
+                              ::GetModuleHandleW(nullptr), nullptr);
   }
   return owner;
 }
 
 // 1x1 transparent window that the virtual desktop system tracks.
-// All RustDesk windows are owned by this anchor, which achieves two things:
-//   1. They stay on one virtual desktop (they follow the anchor).
-//   2. They are hidden from Alt+Tab (owned + no WS_EX_APPWINDOW).
-// The anchor itself is owned by StealthOwnerWindow() so it too is
-// hidden from Alt+Tab.
+// RustDesk windows are owned by this anchor to keep them out of Alt+Tab.
+// Windows may also associate owned windows with the anchor's virtual desktop,
+// but that behavior depends on the shell and must not be assumed.
+// An anchor owned by HWND_MESSAGE was reported as desktop-independent.
 HWND DesktopAnchorWindow() {
   static HWND anchor = nullptr;
   if (anchor != nullptr && ::IsWindow(anchor)) {
     return anchor;
   }
   anchor = ::CreateWindowExW(
-      WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+      0,
       L"STATIC", L"",
       WS_POPUP,
-      0, 0, 1, 1,
-      nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+      -32000, -32000, 1, 1,
+      DesktopAnchorOwner(), nullptr, ::GetModuleHandleW(nullptr), nullptr);
   if (anchor) {
-    // Own by the message-only stealth window so the anchor is hidden
-    // from Alt+Tab (it has an owner and no WS_EX_APPWINDOW).
-    HWND stealth = StealthOwnerWindow();
-    if (stealth) {
-      ::SetWindowLongPtr(anchor, GWLP_HWNDPARENT,
-                         reinterpret_cast<LONG_PTR>(stealth));
-    }
-    // Fully transparent — invisible but present for desktop tracking.
-    ::SetLayeredWindowAttributes(anchor, 0, 0, LWA_ALPHA);
-    // Must be visible for the virtual desktop system to track it.
+    // The shell must first see a normal top-level window to assign a virtual
+    // desktop. WS_EX_NOACTIVATE makes it untracked on Windows 11.
+    // It is 1x1 and off-screen during this transition.
     ::ShowWindow(anchor, SW_SHOWNOACTIVATE);
-    UnregisterFromTaskbar(anchor);
+    ::SetWindowLongPtr(anchor, GWL_EXSTYLE,
+                       WS_EX_TRANSPARENT | WS_EX_LAYERED);
+    ::SetLayeredWindowAttributes(anchor, 0, 0, LWA_ALPHA);
     ApplyDwmSwitchExclusions(anchor);
+    // Hide the anchor from the shell without ITaskbarList::DeleteTab, which
+    // caused Windows to treat the window as present on every virtual desktop.
     ApplyShellSystemComponent(anchor);
   }
   return anchor;
@@ -130,19 +126,43 @@ void ApplyShellStealthToRoot(HWND root) {
   if (!root) {
     return;
   }
-  // Own by the desktop anchor so the window stays on one virtual desktop
-  // and is hidden from Alt+Tab (owned + no WS_EX_APPWINDOW).
+  // Preserve the owner-based Alt+Tab/taskbar stealth.
   HWND anchor = DesktopAnchorWindow();
   if (anchor) {
-    ::SetWindowLongPtr(root, GWLP_HWNDPARENT,
-                       reinterpret_cast<LONG_PTR>(anchor));
+    constexpr wchar_t kDesktopAssigned[] = L"RustDesk.Team.DesktopAssigned";
+    if (::GetWindow(root, GW_OWNER) != anchor) {
+      ::SetWindowLongPtr(root, GWLP_HWNDPARENT,
+                         reinterpret_cast<LONG_PTR>(anchor));
+    }
+    // The shell can take time to assign the new anchor to a desktop. Retry
+    // until assignment succeeds, but never undo later user-initiated moves.
+    if (!::GetPropW(root, kDesktopAssigned)) {
+      IVirtualDesktopManager* desktops = nullptr;
+      HRESULT hr = ::CoCreateInstance(CLSID_VirtualDesktopManager, nullptr,
+                                      CLSCTX_INPROC_SERVER,
+                                      IID_PPV_ARGS(&desktops));
+      if (SUCCEEDED(hr) && desktops != nullptr) {
+        GUID desktop_id = {};
+        hr = desktops->GetWindowDesktopId(anchor, &desktop_id);
+        if (SUCCEEDED(hr) && !::IsEqualGUID(desktop_id, GUID_NULL)) {
+          hr = desktops->MoveWindowToDesktop(root, desktop_id);
+          if (SUCCEEDED(hr)) {
+            ::SetPropW(root, kDesktopAssigned, reinterpret_cast<HANDLE>(1));
+          }
+        }
+        if (FAILED(hr) || ::IsEqualGUID(desktop_id, GUID_NULL)) {
+          ::OutputDebugStringW(
+              L"RustDesk: unable to assign window to anchor virtual desktop\n");
+        }
+        desktops->Release();
+      } else {
+        ::OutputDebugStringW(L"RustDesk: virtual desktop manager unavailable\n");
+      }
+    }
   }
 
   LONG_PTR style = ::GetWindowLongPtr(root, GWL_EXSTYLE);
-  // Clear WS_EX_TOOLWINDOW: it hides from Alt+Tab but makes windows float
-  // across ALL virtual desktops. The owner relationship handles Alt+Tab
-  // hiding instead, while letting the virtual desktop system pin the
-  // window to one desktop.
+  // Keep the existing owner-based shell hiding rather than WS_EX_TOOLWINDOW.
   style &= ~(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW);
   ::SetWindowLongPtr(root, GWL_EXSTYLE, style);
 
@@ -152,7 +172,6 @@ void ApplyShellStealthToRoot(HWND root) {
 
   ApplyDwmSwitchExclusions(root);
   ApplyShellSystemComponent(root);
-  UnregisterFromTaskbar(root);
 }
 
 }  // namespace

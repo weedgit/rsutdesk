@@ -93,6 +93,7 @@ const String kWindowEventSetFullscreen = "set_fullscreen";
 // Team edition: a command forwarded from the satellite toolbar window to its
 // session window (lock / ctrl-alt-del / refresh / fullscreen / disconnect).
 const String kWindowEventTeamToolbarCmd = "team_toolbar_cmd";
+const String kWindowEventTeamToggleMain = "team_toggle_main";
 const String kWindowEventMoveTabToNewWindow = "move_tab_to_new_window";
 const String kWindowEventGetCachedSessionData = "get_cached_session_data";
 const String kWindowEventOpenMonitorSession = "open_monitor_session";

@@ -4063,39 +4063,38 @@ Future<void> forceCloseAllWindows({bool closeMainWindow = false}) async {
   }
 }
 
-/// Team edition "Toggle minimize": minimize all windows if any is visible,
-/// restore them if all are minimized/hidden. Shift+ScrollLock global hotkey.
+/// Hide or restore the remote sessions and their toolbars, not the main window.
 bool _teamMinimizeToggleRunning = false;
+final Set<int> _teamHiddenSessionWindows = {};
 
 Future<void> toggleMinimizeAllWindows() async {
   if (_teamMinimizeToggleRunning) return;
   _teamMinimizeToggleRunning = true;
   try {
-    final restore = await windowManager.isMinimized();
-    final subIds = await rustDeskWinManager.getAllSubWindowIds();
-    if (restore) {
-      await windowManager.restore();
-      await windowManager.show();
-      for (final id in subIds) {
+    if (_teamHiddenSessionWindows.isNotEmpty) {
+      final existing = await rustDeskWinManager.getAllSubWindowIds();
+      for (final id in _teamHiddenSessionWindows.toList()) {
         try {
-          final controller = WindowController.fromWindowId(id);
-          if (await controller.isMinimized()) {
-            await controller.unmaximize();
+          if (existing.contains(id)) {
+            await WindowController.fromWindowId(id).show();
           }
-          await controller.show();
+          _teamHiddenSessionWindows.remove(id);
         } catch (e) {
           debugPrint('toggleMinimizeAllWindows restore sub $id: $e');
         }
       }
     } else {
-      for (final id in subIds) {
+      for (final id in rustDeskWinManager.teamSessionWindowIds()) {
         try {
-          await WindowController.fromWindowId(id).minimize();
+          final controller = WindowController.fromWindowId(id);
+          if (!await controller.isHidden() && !await controller.isMinimized()) {
+            await controller.hide();
+            _teamHiddenSessionWindows.add(id);
+          }
         } catch (e) {
-          debugPrint('toggleMinimizeAllWindows minimize sub $id: $e');
+          debugPrint('toggleMinimizeAllWindows hide sub $id: $e');
         }
       }
-      await windowManager.minimize();
     }
   } finally {
     _teamMinimizeToggleRunning = false;

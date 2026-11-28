@@ -80,7 +80,7 @@ class _TeamToolbarBarState extends State<_TeamToolbarBar> {
         _expandedWidth = frame.width;
         if (mounted) setState(() => _opacityVisible = false);
       }
-      final width = show ? _expandedWidth : 128.0;
+      final width = show ? _expandedWidth : 160.0;
       await controller.setFrame(
           Rect.fromLTWH(frame.right - width, frame.top, width, frame.height));
       if (show && mounted) setState(() => _opacityVisible = true);
@@ -185,6 +185,19 @@ class _TeamToolbarBarState extends State<_TeamToolbarBar> {
             ),
           ),
           _cmdButton(Icons.crop_square, 'Default window size', 'defaultsize'),
+          IconButton(
+            icon: const Icon(Icons.home_outlined, size: 18, color: Colors.white70),
+            tooltip: 'Show or hide main window',
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: EdgeInsets.zero,
+            onPressed: () {
+              DesktopMultiWindow.invokeMethod(kMainWindowId, kWindowEventTeamToggleMain, null)
+                  .catchError((e) {
+                debugPrint('team toolbar toggle main: $e');
+                return null;
+              });
+            },
+          ),
           IconButton(
             icon: Icon(
               _opacityVisible ? Icons.chevron_right : Icons.chevron_left,

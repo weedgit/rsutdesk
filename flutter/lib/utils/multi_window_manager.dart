@@ -99,6 +99,13 @@ class RustDeskMultiWindowManager {
   // Kept OUT of the active-window lifecycle so it never affects app close.
   final Map<int, int> _toolbarForSessionWindow = {};
 
+  /// Remote sessions and their satellite toolbars, managed by the main window.
+  List<int> teamSessionWindowIds() => [
+        ..._remoteDesktopWindows.where(_activeWindows.contains),
+        for (final id in _remoteDesktopWindows.where(_activeWindows.contains))
+          if (_toolbarForSessionWindow[id] != null) _toolbarForSessionWindow[id]!,
+      ];
+
   moveTabToNewWindow(int windowId, String peerId, String sessionId,
       WindowType windowType) async {
     var params = {
