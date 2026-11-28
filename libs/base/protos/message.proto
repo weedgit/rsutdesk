@@ -328,6 +328,8 @@ message CursorData {
 message CursorPosition {
   sint32 x = 1;
   sint32 y = 2;
+  // Physical host buttons: bit 0 = left, bit 1 = right.
+  uint32 local_buttons = 3;
 }
 
 message Hash {

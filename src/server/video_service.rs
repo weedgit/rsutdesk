@@ -1433,7 +1433,19 @@ pub fn make_display_changed_msg(
         width: display.width,
         height: display.height,
         cursor_embedded: match source {
-            VideoSource::Monitor => display_service::capture_cursor_embedded(),
+            VideoSource::Monitor => {
+                // PipeWire and DRM can coexist; report the selected display's mode.
+                #[cfg(target_os = "linux")]
+                if !scrap::is_x11() {
+                    display.cursor_embedded
+                } else {
+                    display_service::capture_cursor_embedded()
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    display_service::capture_cursor_embedded()
+                }
+            }
             VideoSource::Camera => false,
         },
         #[cfg(not(target_os = "android"))]

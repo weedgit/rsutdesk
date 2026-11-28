@@ -50,12 +50,14 @@ impl super::service::Reset for StateCursor {
 
 struct StatePos {
     cursor_pos: (i32, i32),
+    local_buttons: u32,
 }
 
 impl Default for StatePos {
     fn default() -> Self {
         Self {
             cursor_pos: (INVALID_CURSOR_POS, INVALID_CURSOR_POS),
+            local_buttons: 0,
         }
     }
 }
@@ -63,6 +65,7 @@ impl Default for StatePos {
 impl super::service::Reset for StatePos {
     fn reset(&mut self) {
         self.cursor_pos = (INVALID_CURSOR_POS, INVALID_CURSOR_POS);
+        self.local_buttons = 0;
     }
 }
 
@@ -359,11 +362,16 @@ fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
         return Ok(());
     }
 
-    if state.is_moved(x, y) {
+    #[cfg(target_os = "linux")]
+    let local_buttons = crate::platform::linux::local_cursor_buttons();
+    #[cfg(not(target_os = "linux"))]
+    let local_buttons = 0;
+    if state.is_moved(x, y) || state.local_buttons != local_buttons {
         let mut msg_out = Message::new();
         msg_out.set_cursor_position(CursorPosition {
             x,
             y,
+            local_buttons,
             ..Default::default()
         });
         let exclude = {
@@ -378,12 +386,14 @@ fn run_pos(sp: EmptyExtraFieldService, state: &mut StatePos) -> ResultType<()> {
         sp.send_without(msg_out, exclude);
     }
     state.cursor_pos = (x, y);
+    state.local_buttons = local_buttons;
 
     sp.snapshot(|sps| {
         let mut msg_out = Message::new();
         msg_out.set_cursor_position(CursorPosition {
             x: state.cursor_pos.0,
             y: state.cursor_pos.1,
+            local_buttons: state.local_buttons,
             ..Default::default()
         });
         sps.send(msg_out);

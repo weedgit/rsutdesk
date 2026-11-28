@@ -55,7 +55,13 @@ struct PipewireDisplayOffsetCache {
 
 // KDE Plasma may not provide position info
 static HAS_POSITION_ATTR: AtomicBool = AtomicBool::new(false);
+// True only after an embedded-cursor portal session was successfully opened.
+static CURSOR_EMBEDDED: AtomicBool = AtomicBool::new(false);
 static IS_SERVER_RUNNING: AtomicU8 = AtomicU8::new(0); // 0: uninitialized, 1:true, 2: false
+
+pub fn is_cursor_embedded() -> bool {
+    CURSOR_EMBEDDED.load(Ordering::SeqCst)
+}
 
 impl PipewireDisplayOffsetCache {
     fn displays_to_key(displays: &Arc<Displays>) -> String {
@@ -70,7 +76,9 @@ impl PipewireDisplayOffsetCache {
 
 #[inline]
 pub fn close_session() {
-    let _ = RDP_SESSION_INFO.lock().unwrap().take();
+    let mut session = RDP_SESSION_INFO.lock().unwrap();
+    let _ = session.take();
+    CURSOR_EMBEDDED.store(false, Ordering::SeqCst);
     clear_wayland_displays_cache();
     HAS_POSITION_ATTR.store(false, Ordering::SeqCst);
 }
@@ -93,6 +101,7 @@ pub fn try_close_session() {
     }
     if close {
         *rdp_info = None;
+        CURSOR_EMBEDDED.store(false, Ordering::SeqCst);
         clear_wayland_displays_cache();
         HAS_POSITION_ATTR.store(false, Ordering::SeqCst);
     }
@@ -939,11 +948,7 @@ fn on_create_session_response(
             args.insert("types".into(), Variant(Box::new(1u32))); //| 2u32)));
 
             if capture_cursor {
-                get_available_cursor_modes().ok().map(|modes| {
-                    if modes & 0x2 != 0 {
-                        args.insert("cursor_mode".to_string(), Variant(Box::new(2u32)));
-                    }
-                });
+                args.insert("cursor_mode".to_string(), Variant(Box::new(2u32)));
             }
 
             trace.waiting(PortalStage::SelectSources);
@@ -984,6 +989,7 @@ fn on_create_session_response(
                     trace.clone(),
                     ses.clone(),
                     is_support_restore_token,
+                    capture_cursor,
                 ),
                 trace.clone(),
                 PortalStage::SelectDevices,
@@ -1003,6 +1009,7 @@ fn on_select_devices_response(
     trace: PortalTrace,
     session: dbus::Path<'static>,
     is_support_restore_token: bool,
+    capture_cursor: bool,
 ) -> impl Fn(
     OrgFreedesktopPortalRequestResponse,
     &SyncConnection,
@@ -1021,6 +1028,10 @@ fn on_select_devices_response(
             args.insert("multiple".into(), Variant(Box::new(true)));
         }
         args.insert("types".into(), Variant(Box::new(1u32))); //| 2u32)));
+
+        if capture_cursor {
+            args.insert("cursor_mode".to_string(), Variant(Box::new(2u32)));
+        }
 
         let session = session.clone();
         trace.waiting(PortalStage::SelectSources);
@@ -1142,7 +1153,13 @@ pub fn get_capturables() -> Result<Vec<PipeWireCapturable>, Box<dyn Error>> {
     };
 
     if rdp_connection.is_none() {
-        let (conn, fd, streams, session, is_support_restore_token) = request_remote_desktop(false)?;
+        // Xwayland cannot track the compositor's pointer reliably. Include it in
+        // PipeWire frames when supported, rather than relying on X11 position events.
+        let capture_cursor = get_available_cursor_modes()
+            .map(|modes| modes & 0x2 != 0)
+            .unwrap_or(false);
+        let (conn, fd, streams, session, is_support_restore_token) =
+            request_remote_desktop(capture_cursor)?;
         let conn = Arc::new(conn);
 
         let rdp_info = RdpSessionInfo {
@@ -1154,6 +1171,8 @@ pub fn get_capturables() -> Result<Vec<PipeWireCapturable>, Box<dyn Error>> {
             resolution: Arc::new(Mutex::new(None)),
         };
         *rdp_connection = Some(rdp_info);
+        CURSOR_EMBEDDED.store(capture_cursor, Ordering::SeqCst);
+        debug!("PipeWire session cursor embedded: {}", capture_cursor);
     }
 
     let rdp_info = match rdp_connection.as_mut() {
