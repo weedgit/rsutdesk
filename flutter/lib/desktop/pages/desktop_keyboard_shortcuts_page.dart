@@ -22,6 +22,8 @@ import 'package:get/get.dart';
 
 import '../../common.dart';
 import '../../common/widgets/keyboard_shortcuts/page_body.dart';
+import '../../consts.dart';
+import '../../models/platform_model.dart';
 
 class DesktopKeyboardShortcutsPage extends StatefulWidget {
   const DesktopKeyboardShortcutsPage({Key? key}) : super(key: key);
@@ -52,15 +54,117 @@ class _DesktopKeyboardShortcutsPageState
           ).marginOnly(right: 12),
         ],
       ),
-      body: KeyboardShortcutsPageBody(
-        key: _bodyKey,
-        compact: true,
-        // Desktop's General settings tab already exposes the Enable +
-        // Pass-through checkboxes (it's the only entry point to this page),
-        // so we hide the duplicates here. Mobile shells keep the default
-        // (true) because their entry tile doesn't carry the toggles.
-        showMasterToggles: false,
+      body: Column(
+        children: [
+          if (isWindows && kTeamLanOnly) const _TeamGlobalShortcuts(),
+          Expanded(
+            child: KeyboardShortcutsPageBody(
+              key: _bodyKey,
+              compact: true,
+              showMasterToggles: false,
+            ),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+class _TeamGlobalShortcuts extends StatefulWidget {
+  const _TeamGlobalShortcuts();
+
+  @override
+  State<_TeamGlobalShortcuts> createState() => _TeamGlobalShortcutsState();
+}
+
+class _TeamGlobalShortcutsState extends State<_TeamGlobalShortcuts> {
+  static const _actions = <(String, String, String)>[
+    ('team-hotkey-close', 'Close all windows', 'shift:pause'),
+    ('team-hotkey-minimize', 'Minimize / restore all windows', 'shift:scroll'),
+    ('team-hotkey-opacity-down', 'Decrease opacity', 'shift:home'),
+    ('team-hotkey-opacity-up', 'Increase opacity', 'shift:end'),
+    (
+      'team-hotkey-remote-front',
+      'Bring remote windows forward',
+      'ctrl+alt:home'
+    ),
+    ('team-hotkey-main-front', 'Bring main window forward', 'ctrl+shift:home'),
+  ];
+  static const _modifiers = [
+    'shift',
+    'ctrl',
+    'alt',
+    'ctrl+shift',
+    'ctrl+alt',
+    'alt+shift',
+    'ctrl+alt+shift',
+  ];
+  static const _keys = ['pause', 'scroll', 'home', 'end'];
+
+  String _value((String, String, String) action) {
+    final stored = bind.mainGetLocalOption(key: action.$1);
+    return stored.isEmpty ? action.$3 : stored;
+  }
+
+  String _label(String value) => value
+      .replaceAll('ctrl', 'Ctrl')
+      .replaceAll('alt', 'Alt')
+      .replaceAll('shift', 'Shift')
+      .replaceAll('pause', 'Pause/Break')
+      .replaceAll('scroll', 'Scroll Lock')
+      .replaceAll('home', 'Home')
+      .replaceAll('end', 'End')
+      .replaceAll(':', '+');
+
+  Future<void> _change((String, String, String) action, String value) async {
+    if (_actions
+        .any((other) => other.$1 != action.$1 && _value(other) == value)) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Shortcut already in use'),
+          content: const Text('Choose a different shortcut for this action.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    await bind.mainSetLocalOption(key: action.$1, value: value);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = [
+      for (final modifier in _modifiers)
+        for (final key in _keys) '$modifier:$key',
+    ];
+    return ExpansionTile(
+      title: const Text('Team global shortcuts'),
+      subtitle:
+          const Text('Available even when another application is focused'),
+      children: [
+        for (final action in _actions)
+          ListTile(
+            title: Text(action.$2),
+            trailing: DropdownButton<String>(
+              value:
+                  choices.contains(_value(action)) ? _value(action) : action.$3,
+              items: [
+                for (final choice in choices)
+                  DropdownMenuItem(value: choice, child: Text(_label(choice))),
+              ],
+              onChanged: (value) {
+                if (value != null) _change(action, value);
+              },
+            ),
+          ),
+      ],
     );
   }
 }

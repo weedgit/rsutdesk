@@ -686,45 +686,16 @@ fn start_grab_loop() {
             // keep the keys from reaching the remote.
             #[cfg(all(target_os = "windows", feature = "flutter"))]
             if base::team::LAN_ONLY && KEYBOARD_HOOKED.load(Ordering::SeqCst) {
-                if key == Key::Pause {
-                    if is_press {
-                        crate::team_hotkey::trigger_force_close();
-                    }
-                    return None;
-                }
                 let shift_held = rdev::get_modifier(Key::ShiftLeft)
                     || rdev::get_modifier(Key::ShiftRight);
                 let ctrl_held = rdev::get_modifier(Key::ControlLeft)
                     || rdev::get_modifier(Key::ControlRight);
                 let alt_held = rdev::get_modifier(Key::Alt)
                     || rdev::get_modifier(Key::AltGr);
-                if key == Key::Home && ctrl_held && !shift_held && alt_held {
-                    if is_press { crate::team_hotkey::trigger_bring_remote_front(); }
+                if crate::team_hotkey::handle_grabbed(
+                    key, shift_held, ctrl_held, alt_held, is_press,
+                ) {
                     return None;
-                }
-                if key == Key::Home && ctrl_held && shift_held && !alt_held {
-                    if is_press { crate::team_hotkey::trigger_bring_main_front(); }
-                    return None;
-                }
-                if shift_held && !ctrl_held && !alt_held {
-                    let handled = match key {
-                        Key::ScrollLock => {
-                            if is_press { crate::team_hotkey::trigger_toggle_minimize(); }
-                            true
-                        }
-                        Key::Home => {
-                            if is_press { crate::team_hotkey::trigger_opacity_down(); }
-                            true
-                        }
-                        Key::End => {
-                            if is_press { crate::team_hotkey::trigger_opacity_up(); }
-                            true
-                        }
-                        _ => false,
-                    };
-                    if handled {
-                        return None;
-                    }
                 }
             }
 
