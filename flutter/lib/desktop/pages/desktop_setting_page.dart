@@ -1070,10 +1070,16 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
             preventMouseKeyBuilder(
               block: locked,
               child: Column(children: [
-                // Team edition: access is decided by the allowed-IP list only, so the
-                // password, 2FA and ID cards are not shown.
-                // Allowed IPs also get full access, so no Permissions card.
                 if (kTeamLanOnly) teamAccess(context),
+                if (kTeamLanOnly)
+                  _Card(title: 'LAN pairing', children: [
+                    FutureBuilder<String>(
+                      future: bind.mainGetCommon(key: 'team-pairing-fingerprint'),
+                      builder: (context, snapshot) => SelectableText(
+                        'This computer’s pairing key: ${snapshot.data ?? "…"}',
+                      ),
+                    ),
+                  ]),
                 if (!kTeamLanOnly) permissions(context),
                 if (!kTeamLanOnly) password(context),
                 if (!kTeamLanOnly) _Card(title: '2FA', children: [tfa()]),

@@ -13,11 +13,107 @@ use hbb_common::{
 use serde_derive::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf, sync::Mutex};
 
+use base::message_proto::{Hash, PublicKey};
 use hbb_common::rendezvous_proto::IdPk;
+use sha2::{Digest, Sha256};
+use std::net::IpAddr;
 
 /// Unknown-field number in the signed `IdPk` that carries the desktop's long-term signing key.
 /// An unknown field keeps the shared protocol definition untouched; older builds ignore it.
 pub const SIGN_PK_FIELD: u32 = 1001;
+const PAIRING_PROOF_FIELD: u32 = 1002;
+const PAIRING_CHALLENGE_FIELD: u32 = 1003;
+pub type PairingKey = [u8; sign::PUBLICKEYBYTES];
+
+pub fn advertise_pairing(challenge: &mut Hash) {
+    challenge
+        .mut_unknown_fields()
+        .add_varint(PAIRING_CHALLENGE_FIELD, 1);
+}
+
+pub fn offers_pairing(challenge: &Hash) -> bool {
+    matches!(
+        challenge.unknown_fields().get(PAIRING_CHALLENGE_FIELD),
+        Some(UnknownValueRef::Varint(1))
+    )
+}
+
+pub fn local_pairing_fingerprint() -> Option<String> {
+    let key: PairingKey = Config::get_key_pair().1.try_into().ok()?;
+    Some(pairing_fingerprint(&key))
+}
+
+// Bind the controller's proof to this particular encrypted handshake. In particular,
+// copying a proof onto another connection or replacing its encrypted session key fails.
+fn pairing_transcript(host: &[u8], responder: &[u8], reply: &PublicKey) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"RustDesk Team LAN pairing v1\0");
+    for part in [
+        host,
+        responder,
+        reply.asymmetric_value.as_ref(),
+        reply.symmetric_value.as_ref(),
+    ] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part);
+    }
+    hash.update(reply.kx_version.to_be_bytes());
+    hash.finalize().into()
+}
+
+pub fn attach_pairing_proof(reply: &mut PublicKey, host: &[u8], responder: &[u8]) {
+    let (sk, pk) = Config::get_key_pair();
+    let (Ok(sk), Ok(pk)): (Result<[u8; sign::SECRETKEYBYTES], _>, Result<PairingKey, _>) =
+        (sk.try_into(), pk.try_into())
+    else {
+        return;
+    };
+    let mut proof = pk.to_vec();
+    proof.extend_from_slice(&sign::sign(
+        &pairing_transcript(host, responder, reply),
+        &sign::SecretKey(sk),
+    ));
+    reply
+        .mut_unknown_fields()
+        .add_length_delimited(PAIRING_PROOF_FIELD, proof);
+}
+
+pub fn verify_pairing_proof(reply: &PublicKey, host: &[u8], responder: &[u8]) -> Option<PairingKey> {
+    let Some(UnknownValueRef::LengthDelimited(proof)) =
+        reply.unknown_fields().get(PAIRING_PROOF_FIELD)
+    else {
+        return None;
+    };
+    if proof.len() != sign::PUBLICKEYBYTES + sign::SIGNATUREBYTES + 32 {
+        return None;
+    }
+    let (key, signed) = proof.split_at(sign::PUBLICKEYBYTES);
+    let key: PairingKey = key.try_into().ok()?;
+    let transcript = sign::verify(signed, &sign::PublicKey(key)).ok()?;
+    (transcript == pairing_transcript(host, responder, reply)).then_some(key)
+}
+
+pub fn pairing_fingerprint(key: &PairingKey) -> String {
+    Sha256::digest(key)[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub fn is_paired(ip: IpAddr, key: &PairingKey) -> bool {
+    let _lock = LOCK.lock().unwrap();
+    let paired: KnownKeys = config::load_path(Config::path("team_paired_devices.toml"));
+    paired.keys.get(&ip.to_string()) == Some(&crate::encode64(key))
+}
+
+pub fn remember_pairing(ip: IpAddr, key: &PairingKey) -> hbb_common::ResultType<()> {
+    let _lock = LOCK.lock().unwrap();
+    let path = Config::path("team_paired_devices.toml");
+    let mut paired: KnownKeys = config::load_path(path.clone());
+    paired.keys.insert(ip.to_string(), crate::encode64(key));
+    config::store_path(path, paired)?;
+    Ok(())
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct KnownKeys {
@@ -133,6 +229,28 @@ pub fn trust(peer: &str, sign_pk: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_proof_cannot_be_replayed_or_rekeyed() {
+        let (key, secret) = sign::gen_keypair();
+        let host = [1; 32];
+        let responder = [2; 32];
+        let mut reply = PublicKey {
+            asymmetric_value: vec![3; 32].into(),
+            symmetric_value: vec![4; 48].into(),
+            kx_version: 1,
+            ..Default::default()
+        };
+        assert_eq!(verify_pairing_proof(&reply, &host, &responder), None);
+        let mut proof = key.0.to_vec();
+        proof.extend(sign::sign(&pairing_transcript(&host, &responder, &reply), &secret));
+        reply.mut_unknown_fields().add_length_delimited(PAIRING_PROOF_FIELD, proof);
+        assert_eq!(verify_pairing_proof(&reply, &host, &responder), Some(key.0));
+        assert_eq!(verify_pairing_proof(&reply, &host, &[5; 32]), None);
+        assert_eq!(verify_pairing_proof(&reply, &[5; 32], &responder), None);
+        reply.symmetric_value = vec![5; 48].into();
+        assert_eq!(verify_pairing_proof(&reply, &host, &responder), None);
+    }
 
     #[test]
     fn sign_pk_round_trips_through_signed_id_pk() {

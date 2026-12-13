@@ -1752,15 +1752,20 @@ impl Client {
             };
         let check = crate::team_keys::check(peer, &sign_pk);
         log::info!("LAN handshake with {}: key {:?}", peer, check);
+        if check == crate::team_keys::KeyCheck::Changed {
+            bail!("The LAN peer's identity changed; verify it before reconnecting.");
+        }
         let (asymmetric_value, symmetric_value, key) = create_symmetric_key_msg(their_pk_b);
         let picked = hbb_common::tcp::kx_version_for(kx_version);
         let mut msg_out = Message::new();
-        msg_out.set_public_key(PublicKey {
+        let mut reply = PublicKey {
             asymmetric_value: asymmetric_value.clone(),
             symmetric_value,
             kx_version: picked,
             ..Default::default()
-        });
+        };
+        crate::team_keys::attach_pairing_proof(&mut reply, &sign_pk, &their_pk_b);
+        msg_out.set_public_key(reply);
         timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
         conn.set_negotiated_key(
             key,
@@ -4815,6 +4820,26 @@ pub async fn handle_hash(
             allow_err!(peer.send(&msg).await);
             return false;
         }
+    }
+    if base::team::LAN_ONLY && crate::team_keys::offers_pairing(&hash) {
+        if !peer.is_secured() {
+            interface.on_error("An encrypted LAN connection is required");
+            return false;
+        }
+        if let Err(error) = send_login(
+            lc.clone(),
+            String::new(),
+            String::new(),
+            Vec::new(),
+            trust,
+            peer,
+        )
+        .await
+        {
+            interface.on_error(&error.to_string());
+            return false;
+        }
+        return true;
     }
     // last password
     let mut password = lc.read().unwrap().password.clone();

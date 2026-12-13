@@ -228,12 +228,12 @@ pub async fn create_tcp_connection(
     };
     // Before the handshake, so its read is bounded too; lifted again at authorization.
     stream.set_max_packet_length(MAX_UNAUTHORIZED_MESSAGE);
-    tokio::select! {
+    let pairing_key = tokio::select! {
         handshake = identity_handshake(&mut stream, secure) => handshake?,
         _ = unauthorized.evicted() => {
             bail!("evicted to make room for a newer unauthenticated connection");
         }
-    }
+    };
 
     #[cfg(target_os = "macos")]
     {
@@ -254,6 +254,7 @@ pub async fn create_tcp_connection(
         Arc::downgrade(&server),
         meta,
         unauthorized,
+        pairing_key,
     )
     .await;
     Ok(())
@@ -261,7 +262,11 @@ pub async fn create_tcp_connection(
 
 /// Our signed identity goes out and, when `secure`, the controller's reply keys `stream`.
 /// Separate so it can be raced against the connection's eviction.
-async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()> {
+async fn identity_handshake(
+    stream: &mut Stream,
+    secure: bool,
+) -> ResultType<Option<crate::team_keys::PairingKey>> {
+    let mut pairing_key = None;
     let (sk, pk) = Config::get_key_pair();
     if secure && pk.len() == sign::PUBLICKEYBYTES && sk.len() == sign::SECRETKEYBYTES {
         let mut sk_ = [0u8; sign::SECRETKEYBYTES];
@@ -307,17 +312,17 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
             Some(res) => {
                 let bytes = res?;
                 if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
-                    if let Some(message::Union::PublicKey(pk)) = msg_in.union {
-                        if pk.asymmetric_value.len() == box_::PUBLICKEYBYTES {
+                    if let Some(message::Union::PublicKey(reply)) = msg_in.union {
+                        if reply.asymmetric_value.len() == box_::PUBLICKEYBYTES {
                             let key = tcp::Encrypt::decode(
-                                &pk.symmetric_value,
-                                &pk.asymmetric_value,
+                                &reply.symmetric_value,
+                                &reply.asymmetric_value,
                                 &our_sk_b,
                             )?;
-                            if pk.kx_version > advertised {
+                            if reply.kx_version > advertised {
                                 bail!(
                                     "Handshake failed: key exchange version {} not offered, {} was",
-                                    pk.kx_version,
+                                    reply.kx_version,
                                     advertised
                                 );
                             }
@@ -325,13 +330,17 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                                 key,
                                 false,
                                 &tcp::KxTranscript {
-                                    initiator_pk: &pk.asymmetric_value,
+                                    initiator_pk: &reply.asymmetric_value,
                                     responder_pk: &our_pk_b.0,
                                     advertised,
-                                    picked: pk.kx_version,
+                                    picked: reply.kx_version,
                                 },
                             )?;
-                        } else if pk.asymmetric_value.is_empty() {
+                            if base::team::LAN_ONLY && cfg!(target_os = "macos") {
+                                pairing_key =
+                                    crate::team_keys::verify_pairing_proof(&reply, &pk, &our_pk_b.0);
+                            }
+                        } else if reply.asymmetric_value.is_empty() {
                             Config::set_key_confirmed(false);
                             log::info!("Force to update pk");
                         } else {
@@ -350,7 +359,7 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
         }
     }
 
-    Ok(())
+    Ok(pairing_key)
 }
 
 pub(crate) async fn accept_connection(

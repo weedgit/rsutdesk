@@ -315,6 +315,7 @@ enum ConnAuditPrimaryAuth {
     TemporaryPassword = 2,
     PermanentPassword = 3,
     SwitchSides = 4,
+    PairedDevice = 5,
 }
 
 impl ConnAuditPrimaryAuth {
@@ -375,6 +376,9 @@ pub struct Connection {
     // The place among the unauthorized connections; given back at authorization.
     unauthorized_id: Option<UnauthorizedID>,
     require_2fa: Option<totp_rs::TOTP>,
+    lan_pairing: Option<(std::net::IpAddr, crate::team_keys::PairingKey)>,
+    lan_pairing_pending: bool,
+    lan_pairing_remember: bool,
     awaiting_2fa: bool,
     trusted_device: Option<crate::trusted_devices::host::Attempt>,
     keyboard: bool,
@@ -531,6 +535,7 @@ impl Connection {
         server: super::ServerPtrWeak,
         meta: super::ConnectionMeta,
         unauthorized: UnauthorizedID,
+        pairing_key: Option<crate::team_keys::PairingKey>,
     ) {
         let super::ConnectionMeta {
             control_permissions,
@@ -543,11 +548,14 @@ impl Connection {
         let _raii_control_permissions_id =
             raii::ControlPermissionsID::new(id, &control_permissions);
         let salt = Config::get_effective_permanent_password_salt();
-        let hash = Hash {
+        let mut hash = Hash {
             salt,
             challenge: Config::get_auto_password(6),
             ..Default::default()
         };
+        if base::team::LAN_ONLY && cfg!(target_os = "macos") {
+            crate::team_keys::advertise_pairing(&mut hash);
+        }
         let (tx_from_cm_holder, mut rx_from_cm) = mpsc::unbounded_channel::<ipc::Data>();
         // holding tx_from_cm_holder to avoid cpu burning of rx_from_cm.recv when all sender closed
         let tx_from_cm = tx_from_cm_holder.clone();
@@ -571,6 +579,9 @@ impl Connection {
                 tx_video: Some(tx_video),
             },
             require_2fa: crate::auth_2fa::get_2fa(None),
+            lan_pairing: pairing_key.map(|key| (addr.ip(), key)),
+            lan_pairing_pending: false,
+            lan_pairing_remember: false,
             awaiting_2fa: false,
             trusted_device: None,
             // Defer display enumeration until login succeeds. Monitor login replaces this
@@ -753,6 +764,24 @@ impl Connection {
                 Some(data) = rx_from_cm.recv() => {
                     match data {
                         ipc::Data::Authorize => {
+                            if base::team::LAN_ONLY && cfg!(target_os = "macos") {
+                                if !conn.lan_pairing_pending {
+                                    continue;
+                                }
+                                conn.lan_pairing_pending = false;
+                                let Some((ip, _)) = conn.lan_pairing else {
+                                    continue;
+                                };
+                                if !conn.check_whitelist(&SocketAddr::new(ip, 0)).await {
+                                    break;
+                                }
+                                conn.lan_pairing_remember = true;
+                                conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
+                                if !conn.send_logon_response_and_keep_alive().await {
+                                    break;
+                                }
+                                continue;
+                            }
                             conn.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
                             conn.trusted_device = None;
                             conn.require_2fa.take();
@@ -1946,6 +1975,21 @@ impl Connection {
             return false;
         }
         self.lr.trusted_device_v2_token.clear();
+        if self.lan_pairing_remember {
+            let Some((ip, key)) = self.lan_pairing else {
+                return false;
+            };
+            if !self.check_whitelist(&SocketAddr::new(ip, 0)).await {
+                return false;
+            }
+            if let Err(err) = crate::team_keys::remember_pairing(ip, &key) {
+                log::error!("Could not save LAN device pairing: {err}");
+                self.send_login_error("Could not save this Mac's LAN device pairing")
+                    .await;
+                return false;
+            }
+            self.lan_pairing_remember = false;
+        }
         self.authorized = true;
         self.unauthorized_id = None;
         // One-time means gone once it has let a peer in, not once that peer
@@ -2956,6 +3000,8 @@ impl Connection {
             if !self.check_login_scope(&lr).await {
                 return false;
             }
+            self.lan_pairing_pending = false;
+            self.lan_pairing_remember = false;
             self.awaiting_2fa = false;
             self.trusted_device = None;
             if !self.authorized {
@@ -3088,8 +3134,37 @@ impl Connection {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            // Team edition: no passwords. The peer already passed the allowed-IP check in
-            // `on_open`, which is the access decision; log it in as if it had clicked through.
+            // The allowlist gates requests, but only a verified device key can be paired.
+            if base::team::LAN_ONLY && cfg!(target_os = "macos") {
+                if self.lr.union.is_some() {
+                    self.send_login_error("LAN pairing on macOS is for desktop sessions only")
+                        .await;
+                    return false;
+                }
+                let Some((ip, key)) = self.lan_pairing.filter(|_| self.stream.is_secured()) else {
+                    self.send_login_error("Update RustDesk on the connecting computer to support secure LAN pairing")
+                        .await;
+                    return false;
+                };
+                if !crate::team_keys::is_paired(ip, &key) {
+                    self.lan_pairing_pending = true;
+                    let fingerprint = crate::team_keys::pairing_fingerprint(&key);
+                    self.try_start_cm(lr.my_id, format!("{ip} · Key {fingerprint}"), false);
+                    self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
+                        .await;
+                    return true;
+                }
+                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::PairedDevice);
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                if self.authorized {
+                    self.try_start_cm(lr.my_id, lr.my_name, true);
+                }
+                return true;
+            }
+
+            // Other Team editions use the allowed-IP check in `on_open` for access.
             if base::team::LAN_ONLY {
                 // A locked Wayland desktop can't be captured: unlock it first (no password, the
                 // allowed list is the access decision), then capture starts on the desktop.
@@ -3214,6 +3289,10 @@ impl Connection {
                 }
             }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
+            if base::team::LAN_ONLY && cfg!(target_os = "macos") {
+                self.send_login_error("Connection not allowed").await;
+                return false;
+            }
             #[cfg(feature = "flutter")]
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let Some(lr) = _s.lr.clone().take() {
