@@ -61,6 +61,9 @@ const String kAppTypeDesktopFileTransfer = "file transfer";
 const String kAppTypeDesktopViewCamera = "view camera";
 const String kAppTypeDesktopPortForward = "port forward";
 const String kAppTypeDesktopTerminal = "terminal";
+// Team edition: a separate always-opaque window that hosts the remote toolbar
+// over a semi-transparent (LWA_ALPHA) session window.
+const String kAppTypeDesktopRemoteToolbar = "remote toolbar";
 
 const String kWindowMainWindowOnTop = "main_window_on_top";
 const String kWindowRefreshCurrentUser = "refresh_current_user";
@@ -87,9 +90,14 @@ const String kWindowEventGetSessionIdList = "get_session_id_list";
 const String kWindowEventRemoteWindowCoords = "remote_window_coords";
 const String kWindowEventSetFullscreen = "set_fullscreen";
 
+// Team edition: a command forwarded from the satellite toolbar window to its
+// session window (lock / ctrl-alt-del / refresh / fullscreen / disconnect).
+const String kWindowEventTeamToolbarCmd = "team_toolbar_cmd";
+const String kWindowEventTeamToggleMain = "team_toggle_main";
 const String kWindowEventMoveTabToNewWindow = "move_tab_to_new_window";
 const String kWindowEventGetCachedSessionData = "get_cached_session_data";
 const String kWindowEventOpenMonitorSession = "open_monitor_session";
+const String kWindowEventTeamOpacity = "team_opacity";
 
 const String kOptionViewStyle = "view_style";
 const String kOptionScrollStyle = "scroll_style";
@@ -104,6 +112,8 @@ const String kOptionForceAlwaysRelay = "force-always-relay";
 const String kOptionViewOnly = "view_only";
 const String kOptionEnableLanDiscovery = "enable-lan-discovery";
 const String kOptionWhitelist = "whitelist";
+/// Team edition: service keeps running but refuses incoming sessions (was tray-only).
+const String kOptionTeamPaused = "team-paused";
 const String kOptionIdWhitelist = "id-whitelist";
 const String kOptionEnableAbr = "enable-abr";
 const String kOptionEnableRecordSession = "enable-record-session";
@@ -276,6 +286,10 @@ const String kEnvPortableExecutable = "RUSTDESK_APPNAME";
 
 const Color kColorWarn = Color.fromARGB(255, 158, 158, 158);
 const Color kColorCanvas = Colors.black;
+// Team edition: color key for LWA_COLORKEY transparency. Pixels matching this
+// exact color become see-through; everything else (toolbar) stays opaque.
+// RGB(1,0,1) is visually indistinguishable from black.
+const Color kTeamColorKey = Color(0xFF010001);
 
 const int kMobileDefaultDisplayWidth = 720;
 const int kMobileDefaultDisplayHeight = 1280;

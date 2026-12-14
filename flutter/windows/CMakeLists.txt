@@ -103,7 +103,11 @@ endif()
 # flutter_rust_bridge
 set(RUSTDESK_LIB_BUILD_TYPE $<IF:$<CONFIG:Debug>,debug,release>)
 message(STATUS "rustdesk lib build type: ${RUSTDESK_LIB_BUILD_TYPE}")
-set(RUSTDESK_LIB "../../target/${RUSTDESK_LIB_BUILD_TYPE}/librustdesk.dll")
+if(DEFINED ENV{RUSTDESK_CARGO_TARGET_DIR})
+  set(RUSTDESK_LIB "$ENV{RUSTDESK_CARGO_TARGET_DIR}/${RUSTDESK_LIB_BUILD_TYPE}/librustdesk.dll")
+else()
+  set(RUSTDESK_LIB "../../target/${RUSTDESK_LIB_BUILD_TYPE}/librustdesk.dll")
+endif()
 install(FILES "${RUSTDESK_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
 COMPONENT Runtime RENAME librustdesk.dll)
 

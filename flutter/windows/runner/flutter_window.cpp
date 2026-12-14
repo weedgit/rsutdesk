@@ -13,13 +13,42 @@
 #include <flutter/standard_method_codec.h>
 
 #include <windows.h>
+#include <dwmapi.h>
 
 #include <optional>
 #include <memory>
 
+#include "rustdesk_taskbar.h"
+#include "screen_capture_exclude.h"
 #include "win32_desktop.h"
 
 namespace {
+
+// Team edition: current window alpha (0-255), shared by all session windows.
+// Opacity is global across sessions, so a single value is sufficient.
+BYTE g_team_alpha = 255;
+
+// Minimum alpha we ever apply. A fully transparent (alpha 0) layered window is
+// click-through - mouse goes to the window behind it - so at 0 the remote would
+// lose input. This floor keeps the window hit-testable (so input still reaches
+// the remote) while ~1% alpha looks essentially invisible.
+const BYTE kTeamMinAlpha = 3;
+
+// Make the whole window a uniform-alpha layered window via LWA_ALPHA and apply
+// the current alpha. LWA_ALPHA does real OS alpha blending with the desktop
+// behind it (smoothly see-through at any value, no color-key artifacts) and
+// keeps the window hit-testable at every alpha - including 0 - so the remote
+// session keeps mouse/keyboard control even when invisible. The whole window
+// (tab bar included) fades together.
+void ApplyTeamWindowAlpha(HWND native) {
+  HWND root = ::GetAncestor(native, GA_ROOT);
+  if (!root) return;
+  LONG ex = ::GetWindowLong(root, GWL_EXSTYLE);
+  if (!(ex & WS_EX_LAYERED)) {
+    ::SetWindowLong(root, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+  }
+  ::SetLayeredWindowAttributes(root, 0, g_team_alpha, LWA_ALPHA);
+}
 
 // If the window is resized between the creation of the Flutter surface and the
 // present of the first frame - which is what the PowerToys FancyZones option
@@ -58,6 +87,11 @@ constexpr UINT kForceRedrawMaxTries = 25;
 // ForceChildRefresh(), which may block the platform thread for up to 2x100ms
 // per call (each nudge re-enters the 100ms resize wait).
 constexpr UINT kForceRedrawCheapTries = 2;
+
+// Win+Tab / shell sometimes reapplies taskbar visibility after show; refresh briefly.
+constexpr UINT_PTR kStealthRefreshTimerId = 0xFB16;
+constexpr UINT kStealthRefreshIntervalMs = 250;
+constexpr UINT kStealthRefreshMaxTries = 16;
 
 // A nonzero intermediate width can time out before Flutter resizes its surface.
 // Restoring the old width then leaves that intermediate resize pending. Zero
@@ -104,6 +138,10 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
 
+  DesktopMultiWindowSetSubWindowFirstPresentedCallback([](void *handle) {
+    RustDeskApplyShellStealth(static_cast<HWND>(handle));
+  });
+
   flutter::MethodChannel<> channel(
     flutter_controller_->engine()->messenger(),
     "org.rustdesk.rustdesk/host",
@@ -148,6 +186,8 @@ bool FlutterWindow::OnCreate() {
   DesktopMultiWindowSetWindowCreatedCallback([](void *controller) {
     auto *flutter_view_controller =
         reinterpret_cast<flutter::FlutterViewController *>(controller);
+    // Shell stealth runs from DesktopMultiWindowSetSubWindowFirstPresentedCallback
+    // after the first frame is presented; do not change styles at HWND creation.
     auto *registry = flutter_view_controller->engine();
     TextureRgbaRendererPluginCApiRegisterWithRegistrar(
         registry->GetRegistrarForPlugin("TextureRgbaRendererPlugin"));
@@ -161,47 +201,88 @@ bool FlutterWindow::OnCreate() {
         [flutter_view_controller](
             const flutter::MethodCall<> &call,
             std::unique_ptr<flutter::MethodResult<>> result) {
-          if (call.method_name() != "setOpacity") {
-            result->NotImplemented();
+          if (call.method_name() == "applySubWindowStealth") {
+            HWND native =
+                flutter_view_controller->view()->GetNativeWindow();
+            RustDeskApplyShellStealth(native);
+            // Make the whole window a uniform-alpha layered window and apply
+            // the last requested opacity. LWA_ALPHA does real OS alpha blending
+            // (smoothly see-through, no color-key artifacts) and keeps the
+            // window hit-testable at any opacity, so input still reaches the
+            // remote even when the window is fully transparent.
+            ApplyTeamWindowAlpha(native);
+            result->Success();
             return;
           }
-          const auto *value = std::get_if<double>(call.arguments());
-          if (!value) {
-            result->Error("bad_args", "opacity must be a double");
+          if (call.method_name() == "setOpacity") {
+            int percent = 100;
+            const flutter::EncodableValue *args = call.arguments();
+            if (const auto *p = std::get_if<int32_t>(args)) {
+              percent = *p;
+            } else if (const auto *p64 = std::get_if<int64_t>(args)) {
+              percent = static_cast<int>(*p64);
+            }
+            if (percent < 0) percent = 0;
+            if (percent > 100) percent = 100;
+            BYTE a = static_cast<BYTE>(percent * 255 / 100);
+            // A layered window at alpha 0 is click-through: Windows routes the
+            // mouse to the window BEHIND it, so the remote would lose input at
+            // 0 (the user would control their local desktop instead). Keep a
+            // minimal non-zero alpha so the window stays hit-testable while
+            // looking essentially invisible.
+            if (a < kTeamMinAlpha) a = kTeamMinAlpha;
+            g_team_alpha = a;
+            HWND native =
+                flutter_view_controller->view()->GetNativeWindow();
+            ApplyTeamWindowAlpha(native);
+            result->Success();
             return;
           }
-          double opacity = *value;
-          if (opacity < 0.1) opacity = 0.1;
-          if (opacity > 1.0) opacity = 1.0;
-          HWND hwnd = ::GetAncestor(
-              flutter_view_controller->view()->GetNativeWindow(), GA_ROOT);
-          if (!hwnd) {
-            result->Error("no_window", "window not found");
+          if (call.method_name() == "setAlwaysOnTop") {
+            // Team edition: keep the satellite toolbar window above everything,
+            // including a borderless-fullscreen session window, so it stays
+            // reachable. (desktop_multi_window has no always-on-top API.)
+            HWND native =
+                flutter_view_controller->view()->GetNativeWindow();
+            HWND root = ::GetAncestor(native, GA_ROOT);
+            if (root) {
+              // Windows 11: suppress the accent-colored border on the
+              // satellite toolbar only. Older versions ignore this attribute.
+              constexpr DWORD kBorderColorAttribute = 34;
+              constexpr COLORREF kNoBorderColor = 0xFFFFFFFE;
+              ::DwmSetWindowAttribute(root, kBorderColorAttribute,
+                                      &kNoBorderColor, sizeof(kNoBorderColor));
+              ::SetWindowPos(root, HWND_TOPMOST, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            result->Success();
             return;
           }
-          LONG ex_style = ::GetWindowLong(hwnd, GWL_EXSTYLE);
-          if (!(ex_style & WS_EX_LAYERED)) {
-            ::SetWindowLong(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
-          }
-          ::SetLayeredWindowAttributes(
-              hwnd, 0, static_cast<BYTE>(opacity * 255.0 + 0.5), LWA_ALPHA);
-          result->Success();
+          result->NotImplemented();
         });
     // The channel must outlive this callback; it lives as long as the engine.
     team_channel.release();
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  RustDeskExcludeWindowFromScreenCapture(GetHandle());
+  RustDeskHideWindowFromTaskbar(GetHandle());
 
   // See the comment on kForceRedrawTimerId above.
-  flutter_controller_->engine()->SetNextFrameCallback(
-      [this]() { first_frame_rendered_ = true; });
+  flutter_controller_->engine()->SetNextFrameCallback([this]() {
+    first_frame_rendered_ = true;
+    RustDeskHideWindowFromTaskbar(GetHandle());
+  });
   SetTimer(GetHandle(), kForceRedrawTimerId, kForceRedrawIntervalMs, nullptr);
+  stealth_refresh_tries_ = 0;
+  SetTimer(GetHandle(), kStealthRefreshTimerId, kStealthRefreshIntervalMs,
+           nullptr);
 
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
   KillTimer(GetHandle(), kForceRedrawTimerId);
+  KillTimer(GetHandle(), kStealthRefreshTimerId);
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -228,6 +309,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
     case WM_TIMER:
+      if (wparam == kStealthRefreshTimerId) {
+        RustDeskHideWindowFromTaskbar(hwnd);
+        if (++stealth_refresh_tries_ >= kStealthRefreshMaxTries) {
+          KillTimer(hwnd, kStealthRefreshTimerId);
+        }
+        return 0;
+      }
       if (wparam == kForceRedrawTimerId) {
         if (!flutter_controller_) {
           KillTimer(hwnd, kForceRedrawTimerId);
@@ -259,6 +347,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       break;
     case WM_SHOWWINDOW:
+      if (wparam == TRUE) {
+        RustDeskHideWindowFromTaskbar(hwnd);
+        stealth_refresh_tries_ = 0;
+        SetTimer(hwnd, kStealthRefreshTimerId, kStealthRefreshIntervalMs, nullptr);
+      }
       // A window created hidden (e.g. the connection manager) may be shown
       // long after the creation-time force-redraw timer has given up, and
       // FancyZones moves windows exactly when they are shown. Re-arm the
@@ -267,6 +360,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       if (wparam == TRUE && !first_frame_rendered_ && flutter_controller_) {
         force_redraw_tries_ = 0;
         SetTimer(hwnd, kForceRedrawTimerId, kForceRedrawIntervalMs, nullptr);
+      }
+      break;
+    case WM_WINDOWPOSCHANGING: {
+      auto* pos = reinterpret_cast<WINDOWPOS*>(lparam);
+      if (pos != nullptr && (pos->flags & SWP_SHOWWINDOW) != 0) {
+        RustDeskHideWindowFromTaskbar(hwnd);
+      }
+      break;
+    }
+    case WM_ACTIVATE:
+      if (LOWORD(wparam) != WA_INACTIVE) {
+        RustDeskHideWindowFromTaskbar(hwnd);
       }
       break;
   }

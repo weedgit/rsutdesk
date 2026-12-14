@@ -1633,7 +1633,8 @@ bool option2bool(String option, String value) {
   } else if (option.startsWith("allow-") ||
       option == kOptionStopService ||
       option == kOptionDirectServer ||
-      option == kOptionForceAlwaysRelay) {
+      option == kOptionForceAlwaysRelay ||
+      option == kOptionTeamPaused) {
     res = value == "Y";
   } else {
     // "" is true
@@ -4051,16 +4052,58 @@ bool get isCustomClient {
 get defaultOptionLang => isCustomClient ? 'default' : '';
 get defaultOptionTheme => isCustomClient ? 'system' : '';
 get defaultOptionYes => isCustomClient ? 'Y' : '';
-/// Team edition "Force close all": close every session window and hide the
-/// main window to the tray, with no confirmation. Main window only.
-Future<void> forceCloseAllWindows() async {
+/// Close every session window, then hide or close the main window.
+Future<void> forceCloseAllWindows({bool closeMainWindow = false}) async {
   await rustDeskWinManager.closeAllSubWindows();
-  await windowManager.hide();
+  if (closeMainWindow) {
+    await windowManager.setPreventClose(false);
+    await windowManager.close();
+  } else {
+    await windowManager.hide();
+  }
+}
+
+/// Hide or restore the remote sessions and their toolbars, not the main window.
+bool _teamMinimizeToggleRunning = false;
+final Set<int> _teamHiddenSessionWindows = {};
+
+Future<void> toggleMinimizeAllWindows() async {
+  if (_teamMinimizeToggleRunning) return;
+  _teamMinimizeToggleRunning = true;
+  try {
+    if (_teamHiddenSessionWindows.isNotEmpty) {
+      final existing = await rustDeskWinManager.getAllSubWindowIds();
+      for (final id in _teamHiddenSessionWindows.toList()) {
+        try {
+          if (existing.contains(id)) {
+            await WindowController.fromWindowId(id).show();
+          }
+          _teamHiddenSessionWindows.remove(id);
+        } catch (e) {
+          debugPrint('toggleMinimizeAllWindows restore sub $id: $e');
+        }
+      }
+    } else {
+      for (final id in rustDeskWinManager.teamSessionWindowIds()) {
+        try {
+          final controller = WindowController.fromWindowId(id);
+          if (!await controller.isHidden() && !await controller.isMinimized()) {
+            await controller.hide();
+            _teamHiddenSessionWindows.add(id);
+          }
+        } catch (e) {
+          debugPrint('toggleMinimizeAllWindows hide sub $id: $e');
+        }
+      }
+    }
+  } finally {
+    _teamMinimizeToggleRunning = false;
+  }
 }
 
 // Team edition: opacity of remote session windows (percent, shared by all).
 const String kOptionTeamRemoteWindowOpacity = 'team-remote-window-opacity';
-const int kTeamRemoteWindowOpacityMin = 20;
+const int kTeamRemoteWindowOpacityMin = 0;
 const int kTeamRemoteWindowOpacityMax = 100;
 const _teamWindowChannel = MethodChannel('org.rustdesk.rustdesk/team_window');
 
@@ -4071,13 +4114,53 @@ int getTeamRemoteWindowOpacity() {
   return v.clamp(kTeamRemoteWindowOpacityMin, kTeamRemoteWindowOpacityMax);
 }
 
-/// Applies [percent] to the current sub-window. Windows only.
-Future<void> applyTeamWindowOpacity(int percent) async {
+/// Applies [percent] opacity to the current sub-window. Windows only.
+/// The native window uses LWA_ALPHA (uniform whole-window alpha), so this is a
+/// real OS-level fade: smooth at every value (no color-key artifacts), truly
+/// see-through at 0 while still capturing input so the remote stays
+/// controllable. The whole window - tab bar included - fades together.
+void applyTeamWindowOpacity(int percent) {
+  if (!isWindows || !kTeamLanOnly) return;
+  final p =
+      percent.clamp(kTeamRemoteWindowOpacityMin, kTeamRemoteWindowOpacityMax);
+  stateGlobal.teamCanvasOpacity.value = p;
+  _teamWindowChannel.invokeMethod('setOpacity', p).catchError((e) {
+    debugPrint('applyTeamWindowOpacity setOpacity: $e');
+  });
+}
+
+const int kTeamOpacityStep = 10;
+
+/// Change remote window opacity by [delta]% on all sub-windows.
+Future<void> adjustTeamOpacity(int delta) async {
+  final cur = getTeamRemoteWindowOpacity();
+  final next = (cur + delta).clamp(
+      kTeamRemoteWindowOpacityMin, kTeamRemoteWindowOpacityMax);
+  if (next == cur) return;
+  await bind.mainSetLocalOption(
+      key: kOptionTeamRemoteWindowOpacity, value: next.toString());
+  final subIds = await rustDeskWinManager.getAllSubWindowIds();
+  for (final id in subIds) {
+    try {
+      await DesktopMultiWindow.invokeMethod(
+          id, kWindowEventTeamOpacity, next);
+    } catch (e) {
+      debugPrint('adjustTeamOpacity sub $id: $e');
+    }
+  }
+}
+
+/// Team edition: incoming sessions refused while `team-paused=Y` in server config.
+bool teamSessionPaused() =>
+    bind.mainGetOptionSync(key: kOptionTeamPaused) == 'Y';
+
+/// Re-apply native shell stealth on a session sub-window (Windows team only).
+Future<void> applyTeamSubWindowStealth() async {
   if (!isWindows || !kTeamLanOnly) return;
   try {
-    await _teamWindowChannel.invokeMethod('setOpacity', percent / 100.0);
+    await _teamWindowChannel.invokeMethod('applySubWindowStealth');
   } catch (e) {
-    debugPrint('applyTeamWindowOpacity: $e');
+    debugPrint('applyTeamSubWindowStealth: $e');
   }
 }
 

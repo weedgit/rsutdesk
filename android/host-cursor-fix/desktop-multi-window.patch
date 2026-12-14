@@ -1,0 +1,48 @@
+﻿diff --git a/windows/flutter_window.cc b/windows/flutter_window.cc
+index cfe1379..98d6e50 100644
+--- a/windows/flutter_window.cc
++++ b/windows/flutter_window.cc
+@@ -97,6 +97,7 @@ constexpr UINT kForceRedrawMaxTries = 25;
+ constexpr UINT kForceRedrawCheapTries = 2;
+ 
+ WindowCreatedCallback _g_window_created_callback = nullptr;
++SubWindowFirstPresentedCallback _g_first_presented_callback = nullptr;
+ 
+ TCHAR kFlutterWindowClassName[] = _T("RustdeskMultiWindow");
+ 
+@@ -325,6 +326,9 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT message, WPARAM wparam, LP
+           // got here. Doing it unconditionally is safe either way - at worst it
+           // is one extra nudge, and it is cheap once the engine is running.
+           ForceChildRefresh();
++          if (_g_first_presented_callback) {
++            _g_first_presented_callback(hwnd);
++          }
+           KillTimer(hwnd, kForceRedrawTimerId);
+         } else if (++force_redraw_tries_ > kForceRedrawMaxTries) {
+           // Not std::cerr: the host process only has a console when started
+@@ -513,4 +517,9 @@ FlutterWindow::~FlutterWindow() {
+ 
+ void DesktopMultiWindowSetWindowCreatedCallback(WindowCreatedCallback callback) {
+   _g_window_created_callback = callback;
+-}
+\ No newline at end of file
++}
++
++void DesktopMultiWindowSetSubWindowFirstPresentedCallback(
++    SubWindowFirstPresentedCallback callback) {
++  _g_first_presented_callback = callback;
++}
+diff --git a/windows/include/desktop_multi_window/desktop_multi_window_plugin.h b/windows/include/desktop_multi_window/desktop_multi_window_plugin.h
+index 24a6e04..0b11696 100644
+--- a/windows/include/desktop_multi_window/desktop_multi_window_plugin.h
++++ b/windows/include/desktop_multi_window/desktop_multi_window_plugin.h
+@@ -19,6 +19,9 @@ FLUTTER_PLUGIN_EXPORT void DesktopMultiWindowPluginRegisterWithRegistrar(
+ // flutter_view_controller: pointer to the flutter::FlutterViewController
+ typedef void (*WindowCreatedCallback)(void *flutter_view_controller);
+ FLUTTER_PLUGIN_EXPORT void DesktopMultiWindowSetWindowCreatedCallback(WindowCreatedCallback callback);
++typedef void (*SubWindowFirstPresentedCallback)(void *window_handle);
++FLUTTER_PLUGIN_EXPORT void DesktopMultiWindowSetSubWindowFirstPresentedCallback(
++    SubWindowFirstPresentedCallback callback);
+ 
+ #if defined(__cplusplus)
+ }  // extern "C"

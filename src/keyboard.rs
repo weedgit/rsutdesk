@@ -681,15 +681,22 @@ fn start_grab_loop() {
                 return None;
             }
 
-            // Team edition: Pause is Force close all. A focused session window
-            // swallows keys before Windows sees the hotkey, so trigger it here
-            // and keep Pause from reaching the remote.
+            // Team edition: global hotkeys. A focused session window swallows
+            // keys before Windows sees the hotkey, so trigger them here and
+            // keep the keys from reaching the remote.
             #[cfg(all(target_os = "windows", feature = "flutter"))]
-            if base::team::LAN_ONLY && key == Key::Pause && KEYBOARD_HOOKED.load(Ordering::SeqCst) {
-                if is_press {
-                    crate::team_hotkey::trigger();
+            if base::team::LAN_ONLY && KEYBOARD_HOOKED.load(Ordering::SeqCst) {
+                let shift_held = rdev::get_modifier(Key::ShiftLeft)
+                    || rdev::get_modifier(Key::ShiftRight);
+                let ctrl_held = rdev::get_modifier(Key::ControlLeft)
+                    || rdev::get_modifier(Key::ControlRight);
+                let alt_held = rdev::get_modifier(Key::Alt)
+                    || rdev::get_modifier(Key::AltGr);
+                if crate::team_hotkey::handle_grabbed(
+                    key, shift_held, ctrl_held, alt_held, is_press,
+                ) {
+                    return None;
                 }
-                return None;
             }
 
             let res = if KEYBOARD_HOOKED.load(Ordering::SeqCst) {

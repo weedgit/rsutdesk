@@ -1,0 +1,9 @@
+prefix=/usr
+libdir=${prefix}/lib/x86_64-linux-gnu
+includedir=${prefix}/include
+
+Name: libyuv
+Description: Ubuntu system libyuv (local pkg-config adapter)
+Version: 0.0.1922
+Libs: -L${libdir} -lyuv
+Cflags: -I${includedir}

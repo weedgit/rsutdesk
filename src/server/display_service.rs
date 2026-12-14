@@ -872,7 +872,16 @@ pub(super) fn update_sync_displays(all: &Vec<Display>) -> Vec<DisplayInfo> {
                 height: d.height() as _,
                 name: display_name,
                 online: d.is_online(),
-                cursor_embedded: false,
+                cursor_embedded: {
+                    #[cfg(target_os = "linux")]
+                    {
+                        !is_x11() && scrap::wayland::pipewire::is_cursor_embedded()
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        false
+                    }
+                },
                 original_resolution,
                 scale,
                 ..Default::default()

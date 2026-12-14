@@ -735,6 +735,10 @@ class _RemotePageState extends State<RemotePage>
       return Stack(
         children: [
           Container(
+              // Team edition: window transparency is a uniform native alpha
+              // (LWA_ALPHA, see applyTeamWindowOpacity), so paint the canvas at
+              // full opacity on a normal background; the OS fades the whole
+              // window - tab bar included - and no Flutter Opacity is used.
               color: kColorCanvas,
               child: RawKeyFocusScope(
                   focusNode: _rawKeyFocusNode,
@@ -800,7 +804,9 @@ class _RemotePageState extends State<RemotePage>
     }
 
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.background,
+      backgroundColor: kTeamLanOnly
+          ? kColorCanvas
+          : Theme.of(context).colorScheme.background,
       body: Obx(() {
         final imageReady = _ffi.ffiModel.pi.isSet.isTrue &&
             _ffi.ffiModel.waitForFirstImage.isFalse;
