@@ -8,8 +8,9 @@ the same network (a small team, ~5–10 people).
 
 - **Desktop app only:** Windows, Ubuntu and macOS, with the Flutter UI.
 - **Local network only:** it never contacts an ID, relay, API, account or update server.
-- **Access by allowed-IP list:** an IP not on the list cannot connect. macOS desktop
-  sessions additionally require an encrypted connection and an approved device key.
+- **Access by allowed-IP list, no passwords:** any computer whose IP is on a desktop's allowed
+  list gets **full control** of it, with no password and no accept/approve prompts. An IP not on
+  the list cannot connect. The allowed-IP list is the single rule.
 - **Full remote control:** screen, keyboard, mouse, text and file copy/paste, file transfer.
 - **No ID shown:** desktops are identified by name and IP. You can give each one an **alias**.
 
@@ -18,22 +19,13 @@ The switch is `LAN_ONLY` in [libs/base/src/team.rs](libs/base/src/team.rs), and 
 
 ## How it works
 
-Use a build that supports LAN pairing on both computers. On the first connection
-to a Mac, compare the key shown in Connection Manager with the connecting
-computer's key in **Settings > Security > LAN pairing**, then click **Accept**.
-The same key and IP can then reconnect without a password or another click.
-A changed IP or key needs a new approval. Remove an IP from the allowlist to
-block new connections from it. To forget all approved keys, quit RustDesk on
-the controlled Mac and remove `team_paired_devices.toml` from its RustDesk
-configuration directory. Connection Manager still shows active sessions.
-
 | | Stock RustDesk | Team edition |
 |---|---|---|
 | Finding a desktop | ID via the public/self-hosted ID server | It appears by itself in the **Local network** list (LAN discovery); click refresh if not |
 | Identifying a desktop | 9-digit ID | Name (`user@hostname`) and IP, plus an optional **alias**; the ID is hidden |
 | Connection | Hole punching or relay | Direct TCP to `IP:21118` |
-| Who may connect | Password / click to accept | IP on the desktop's **allowed IP list**, plus device-key pairing on macOS |
-| Permission once connected | Prompts / per-feature approval | **Full** after access is granted |
+| Who may connect | Password / click to accept | IP on the desktop's **allowed IP list**, nothing else |
+| Permission once connected | Prompts / per-feature approval | **Full** automatically (allowed IP = full permission), no prompts |
 | Encryption | Key vouched for by the ID server | Key remembered on first connection (like SSH), every session encrypted |
 | Accounts, address book, groups | API server | Removed. Use the **Local network** list |
 | Updates | Checks rustdesk.com | Disabled |

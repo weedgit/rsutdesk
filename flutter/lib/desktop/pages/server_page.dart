@@ -1077,8 +1077,7 @@ class _CmControlPanel extends StatelessWidget {
         bind.mainGetBuildinOption(
                 key: kOptionHideElevateButtonInAcceptWindow) !=
             'Y';
-    final requireLocalApproval = isMacOS && kTeamLanOnly;
-    final showAccept = requireLocalApproval || model.approveMode != 'password';
+    final showAccept = model.approveMode != 'password';
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
@@ -1087,7 +1086,7 @@ class _CmControlPanel extends StatelessWidget {
           child: buildButton(context, color: Color(0xFF6B6B6B), onClick: () {
             handleAccept(context);
             handleElevate(context);
-             if (!requireLocalApproval) windowManager.minimize();
+            windowManager.minimize();
           },
               text: 'Accept and Elevate',
               icon: Icon(
@@ -1110,7 +1109,7 @@ class _CmControlPanel extends StatelessWidget {
                       color: MyTheme.accent,
                       onClick: () {
                         handleAccept(context);
-                         if (!requireLocalApproval) windowManager.minimize();
+                        windowManager.minimize();
                       },
                       text: 'Accept',
                       textColor: Colors.white,

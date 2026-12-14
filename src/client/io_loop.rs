@@ -237,24 +237,12 @@ impl<T: InvokeUiSession> Remote<T> {
                 };
                 self.handler
                     .set_connection_type(is_secured, direct, stream_type); // flutter -> connection_ready
+                // Team edition connects quietly: no confirm windows. A changed key replaces the
+                // remembered one, and an unencrypted session (a desktop on an older build) goes
+                // ahead; both only leave a line in the log.
                 if base::team::LAN_ONLY {
                     let id = self.handler.get_id();
-                    let changed_key = crate::team_keys::take_changed(&id);
-                    if cfg!(target_os = "macos") && (changed_key.is_some() || !is_secured) {
-                        self.handler.msgbox(
-                            "error",
-                            "Connection Error",
-                            if changed_key.is_some() {
-                                "The LAN peer's identity changed; verify it before reconnecting."
-                            } else {
-                                "An encrypted LAN connection is required"
-                            },
-                            "",
-                        );
-                        self.handle_disconnected(round);
-                        return;
-                    }
-                    if let Some(new_pk) = changed_key {
+                    if let Some(new_pk) = crate::team_keys::take_changed(&id) {
                         log::warn!("LAN key of {} changed, remembering the new one", id);
                         crate::team_keys::trust(&id, &new_pk);
                     }

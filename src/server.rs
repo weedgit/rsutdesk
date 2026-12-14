@@ -228,12 +228,12 @@ pub async fn create_tcp_connection(
     };
     // Before the handshake, so its read is bounded too; lifted again at authorization.
     stream.set_max_packet_length(MAX_UNAUTHORIZED_MESSAGE);
-    let pairing_key = tokio::select! {
+    tokio::select! {
         handshake = identity_handshake(&mut stream, secure) => handshake?,
         _ = unauthorized.evicted() => {
             bail!("evicted to make room for a newer unauthenticated connection");
         }
-    };
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -254,7 +254,6 @@ pub async fn create_tcp_connection(
         Arc::downgrade(&server),
         meta,
         unauthorized,
-        pairing_key,
     )
     .await;
     Ok(())
@@ -262,11 +261,7 @@ pub async fn create_tcp_connection(
 
 /// Our signed identity goes out and, when `secure`, the controller's reply keys `stream`.
 /// Separate so it can be raced against the connection's eviction.
-async fn identity_handshake(
-    stream: &mut Stream,
-    secure: bool,
-) -> ResultType<Option<crate::team_keys::PairingKey>> {
-    let mut pairing_key = None;
+async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()> {
     let (sk, pk) = Config::get_key_pair();
     if secure && pk.len() == sign::PUBLICKEYBYTES && sk.len() == sign::SECRETKEYBYTES {
         let mut sk_ = [0u8; sign::SECRETKEYBYTES];
@@ -312,17 +307,17 @@ async fn identity_handshake(
             Some(res) => {
                 let bytes = res?;
                 if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
-                    if let Some(message::Union::PublicKey(reply)) = msg_in.union {
-                        if reply.asymmetric_value.len() == box_::PUBLICKEYBYTES {
+                    if let Some(message::Union::PublicKey(pk)) = msg_in.union {
+                        if pk.asymmetric_value.len() == box_::PUBLICKEYBYTES {
                             let key = tcp::Encrypt::decode(
-                                &reply.symmetric_value,
-                                &reply.asymmetric_value,
+                                &pk.symmetric_value,
+                                &pk.asymmetric_value,
                                 &our_sk_b,
                             )?;
-                            if reply.kx_version > advertised {
+                            if pk.kx_version > advertised {
                                 bail!(
                                     "Handshake failed: key exchange version {} not offered, {} was",
-                                    reply.kx_version,
+                                    pk.kx_version,
                                     advertised
                                 );
                             }
@@ -330,17 +325,13 @@ async fn identity_handshake(
                                 key,
                                 false,
                                 &tcp::KxTranscript {
-                                    initiator_pk: &reply.asymmetric_value,
+                                    initiator_pk: &pk.asymmetric_value,
                                     responder_pk: &our_pk_b.0,
                                     advertised,
-                                    picked: reply.kx_version,
+                                    picked: pk.kx_version,
                                 },
                             )?;
-                            if base::team::LAN_ONLY && cfg!(target_os = "macos") {
-                                pairing_key =
-                                    crate::team_keys::verify_pairing_proof(&reply, &pk, &our_pk_b.0);
-                            }
-                        } else if reply.asymmetric_value.is_empty() {
+                        } else if pk.asymmetric_value.is_empty() {
                             Config::set_key_confirmed(false);
                             log::info!("Force to update pk");
                         } else {
@@ -359,7 +350,7 @@ async fn identity_handshake(
         }
     }
 
-    Ok(pairing_key)
+    Ok(())
 }
 
 pub(crate) async fn accept_connection(
